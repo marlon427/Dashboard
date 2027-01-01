@@ -1,0 +1,773 @@
+// Módulo puro de diagnóstico financiero, simulador de ahorro, duplicados y resumen para IA.
+
+export const RULE_PRESETS = [
+  { id: 'clasica', label: '50 / 30 / 20', basico: 50, lujo: 30, ahorro: 20 },
+  { id: 'ahorro_fuerte', label: '50 / 20 / 30', basico: 50, lujo: 20, ahorro: 30 },
+  { id: 'acelerado', label: '45 / 15 / 40', basico: 45, lujo: 15, ahorro: 40 },
+  { id: 'agresivo', label: '40 / 10 / 50', basico: 40, lujo: 10, ahorro: 50 }
+];
+
+export const DEFAULT_RULE = { basico: 50, lujo: 30, ahorro: 20 };
+
+export function normalizeRule(rule = DEFAULT_RULE) {
+  const b = clampPct(rule?.basico);
+  const l = clampPct(rule?.lujo);
+  const a = clampPct(rule?.ahorro);
+  const total = b + l + a;
+  if (total <= 0) return { ...DEFAULT_RULE };
+  if (Math.abs(total - 100) < 0.01) {
+    return { basico: round1(b), lujo: round1(l), ahorro: round1(a) };
+  }
+  const basico = round1((b / total) * 100);
+  const lujo = round1((l / total) * 100);
+  const ahorro = round1(Math.max(0, 100 - basico - lujo));
+  return { basico, lujo, ahorro };
+}
+
+export function normalizeMerchantKey(comercio) {
+  return String(comercio || '')
+    .toUpperCase()
+    .replace(/^[A-Z0-9]{2,10}\*\s*/i, '')
+    .replace(/#\s*\d+/g, '')
+    .replace(/\b\d{3,}\b/g, '')
+    .replace(/[^A-Z0-9ÁÉÍÓÚÑ\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 32)
+    .trim();
+}
+
+export function isRefundTransaction(gasto) {
+  if (!gasto) return false;
+  const tipo = String(gasto.tipo || '').toLowerCase();
+  return tipo === 'devolución' || tipo === 'devolucion' || Number(gasto.monto) < 0;
+}
+
+export function signedSpendAmount(gasto) {
+  const amt = safeNum(gasto?.monto);
+  if (amt === 0) return 0;
+  return isRefundTransaction(gasto) ? -Math.abs(amt) : Math.abs(amt);
+}
+
+export function isVerifiedNotDuplicate(gasto) {
+  return /\[Verificado\]/i.test(String(gasto?.notas || ''));
+}
+
+/**
+ * Detecta posibles transacciones duplicadas (mismo comercio normalizado, mismo monto y fecha dentro de ±1 día).
+ */
+export function detectPotentialDuplicates(gastos = []) {
+  const duplicateIds = new Set();
+  const pairs = [];
+  const valid = (Array.isArray(gastos) ? gastos : []).filter(
+    (g) =>
+      g &&
+      g.id &&
+      !isRefundTransaction(g) &&
+      !isVerifiedNotDuplicate(g) &&
+      safeNum(g.monto) > 0 &&
+      parseIsoDayMs(g.fecha) !== null
+  );
+
+  const byKey = new Map();
+  for (const g of valid) {
+    const merchant = normalizeMerchantKey(g.comercio);
+    if (!merchant) continue;
+    const cents = toCents(g.monto);
+    const key = `${merchant}|${cents}`;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(g);
+  }
+
+  const ONE_DAY_MS = 86400000;
+  for (const group of byKey.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => parseIsoDayMs(a.fecha) - parseIsoDayMs(b.fecha));
+    for (let i = 1; i < group.length; i++) {
+      const prev = group[i - 1];
+      const curr = group[i];
+      const diff = Math.abs(parseIsoDayMs(curr.fecha) - parseIsoDayMs(prev.fecha));
+      if (diff <= ONE_DAY_MS) {
+        duplicateIds.add(prev.id);
+        duplicateIds.add(curr.id);
+        pairs.push({ firstId: prev.id, secondId: curr.id, merchant: normalizeMerchantKey(curr.comercio), monto: round2(curr.monto) });
+      }
+    }
+  }
+
+  // Incluir también filas marcadas explícitamente por Apps Script en Notas (si no fueron verificadas)
+  for (const g of Array.isArray(gastos) ? gastos : []) {
+    if (g?.id && !isVerifiedNotDuplicate(g) && /duplicado/i.test(String(g.notas || ''))) {
+      duplicateIds.add(g.id);
+    }
+  }
+
+  return { duplicateIds, pairs };
+}
+
+export function buildFinancialDiagnosis(
+  { gastos = [], presupuestos = [], balances = [] } = {},
+  { monthsWindow = '3', rule = DEFAULT_RULE, antMaxAmount = 15 } = {}
+) {
+  const normRule = normalizeRule(rule);
+  const safeGastos = Array.isArray(gastos) ? gastos : [];
+  const safePresupuestos = Array.isArray(presupuestos) ? presupuestos : [];
+  const safeBalances = Array.isArray(balances) ? balances : [];
+  const threshold = Math.max(1, safeNum(antMaxAmount) || 15);
+
+  const allMonths = [...new Set(safeGastos.map((g) => g?.mes).filter((m) => /^\d{4}-\d{2}$/.test(String(m || ''))))]
+    .sort()
+    .reverse();
+
+  let selectedMonths = allMonths;
+  if (monthsWindow !== 'ALL') {
+    const n = Math.max(1, parseInt(monthsWindow, 10) || 3);
+    selectedMonths = allMonths.slice(0, n);
+  }
+  const selectedSet = new Set(selectedMonths);
+  const monthCount = Math.max(1, selectedMonths.length);
+
+  const windowGastos = safeGastos.filter((g) => g && selectedSet.has(g.mes) && safeNum(g.monto) !== 0);
+  const savingsEntries = windowGastos.filter((g) => g.tipo === 'Ahorro' && safeNum(g.monto) > 0);
+  const spendGastos = windowGastos.filter((g) => g.tipo !== 'Ahorro');
+  const positiveSpendGastos = spendGastos.filter((g) => !isRefundTransaction(g) && safeNum(g.monto) > 0);
+
+  // Ingresos mensuales promedio
+  const windowBalances = safeBalances.filter((b) => b && selectedSet.has(b.mes));
+  const balancesWithIncome = windowBalances.filter((b) => safeNum(b.ingresosQ1) + safeNum(b.ingresosQ2) > 0);
+  let avgIncomeCents = 0;
+  let incomeSource = 'none';
+
+  if (balancesWithIncome.length > 0) {
+    const sumIncCents = balancesWithIncome.reduce(
+      (acc, b) => acc + toCents(b.ingresosQ1) + toCents(b.ingresosQ2),
+      0
+    );
+    avgIncomeCents = Math.round(sumIncCents / balancesWithIncome.length);
+    incomeSource = 'window';
+  } else {
+    const latestWithIncome = [...safeBalances]
+      .filter((b) => b && safeNum(b.ingresosQ1) + safeNum(b.ingresosQ2) > 0)
+      .sort((a, b) => String(b.mes).localeCompare(String(a.mes)))[0];
+    if (latestWithIncome) {
+      avgIncomeCents = toCents(latestWithIncome.ingresosQ1) + toCents(latestWithIncome.ingresosQ2);
+      incomeSource = 'latest_fallback';
+    }
+  }
+
+  const avgIncome = fromCents(avgIncomeCents);
+  const latestBalance = [...safeBalances].filter(Boolean).sort((a, b) => String(b.mes).localeCompare(String(a.mes)))[0] || null;
+  const currentLiquidity = round2(Math.max(0, safeNum(latestBalance?.liquidez)));
+  const currentAccumulatedSavings = round2(Math.max(0, safeNum(latestBalance?.ahorroAcumulado)));
+
+  const budgetMap = new Map(safePresupuestos.filter((p) => p?.categoria).map((p) => [p.categoria, p]));
+
+  // Totales netos en centavos (las devoluciones descuentan del tipo de su categoría o de Básico)
+  let totalBasicoCents = 0;
+  let totalLujoCents = 0;
+  let totalRefundsCents = 0;
+
+  for (const g of spendGastos) {
+    const signedCents = toCents(signedSpendAmount(g));
+    if (isRefundTransaction(g)) {
+      totalRefundsCents += Math.abs(signedCents);
+      const catDefault = budgetMap.get(g.categoria)?.tipoDefault;
+      if (catDefault === 'Lujo') totalLujoCents += signedCents;
+      else totalBasicoCents += signedCents;
+    } else if (g.tipo === 'Lujo') {
+      totalLujoCents += signedCents;
+    } else {
+      totalBasicoCents += signedCents;
+    }
+  }
+
+  totalBasicoCents = Math.max(0, totalBasicoCents);
+  totalLujoCents = Math.max(0, totalLujoCents);
+  const totalSpentCents = totalBasicoCents + totalLujoCents;
+  const totalAhorroEntriesCents = sumCents(savingsEntries, (g) => Math.abs(safeNum(g.monto)));
+
+  const avgBasico = fromCents(Math.round(totalBasicoCents / monthCount));
+  const avgLujo = fromCents(Math.round(totalLujoCents / monthCount));
+  const avgSpent = fromCents(Math.round(totalSpentCents / monthCount));
+  const avgAhorroEntries = fromCents(Math.round(totalAhorroEntriesCents / monthCount));
+  const estimatedMonthlySavings = avgIncome > 0 ? round2(avgIncome - avgSpent) : avgAhorroEntries;
+
+  const denom = avgIncome > 0 ? avgIncome : Math.max(1, avgSpent);
+  const actualPct = {
+    basico: round1((avgBasico / denom) * 100),
+    lujo: round1((avgLujo / denom) * 100),
+    ahorro: avgIncome > 0 ? round1((estimatedMonthlySavings / avgIncome) * 100) : round1((avgAhorroEntries / denom) * 100)
+  };
+
+  const targetAmounts = {
+    basico: avgIncome > 0 ? round2((avgIncome * normRule.basico) / 100) : 0,
+    lujo: avgIncome > 0 ? round2((avgIncome * normRule.lujo) / 100) : 0,
+    ahorro: avgIncome > 0 ? round2((avgIncome * normRule.ahorro) / 100) : 0
+  };
+
+  const deltas = {
+    basico: avgIncome > 0 ? round2(avgBasico - targetAmounts.basico) : 0,
+    lujo: avgIncome > 0 ? round2(avgLujo - targetAmounts.lujo) : 0,
+    ahorro: avgIncome > 0 ? round2(estimatedMonthlySavings - targetAmounts.ahorro) : 0
+  };
+
+  const catNames = new Set([
+    ...safePresupuestos.filter((p) => p?.activo && p.categoria).map((p) => p.categoria),
+    ...spendGastos.map((g) => g.categoria || 'Por categorizar')
+  ]);
+
+  const categoryStats = [];
+  for (const cat of catNames) {
+    const pres = budgetMap.get(cat);
+    const items = spendGastos.filter((g) => (g.categoria || 'Por categorizar') === cat);
+    const totalWindowCents = Math.max(0, sumCents(items, (g) => signedSpendAmount(g)));
+    const limite = Math.max(0, safeNum(pres?.limite));
+    if (totalWindowCents === 0 && limite === 0) continue;
+
+    const avgMonthly = fromCents(Math.round(totalWindowCents / monthCount));
+    const tipoDefault = pres?.tipoDefault || items.find((i) => !isRefundTransaction(i))?.tipo || 'Básico';
+    const color = pres?.color || '#64748b';
+
+    let monthsExceeded = 0;
+    let totalExcessCents = 0;
+    if (limite > 0) {
+      const limiteCents = toCents(limite);
+      for (const m of selectedMonths) {
+        const mSpentCents = Math.max(0, sumCents(items.filter((g) => g.mes === m), (g) => signedSpendAmount(g)));
+        if (mSpentCents > limiteCents) {
+          monthsExceeded += 1;
+          totalExcessCents += mSpentCents - limiteCents;
+        }
+      }
+    }
+
+    categoryStats.push({
+      categoria: cat,
+      tipoDefault,
+      color,
+      limite: round2(limite),
+      avgMonthly,
+      totalWindow: fromCents(totalWindowCents),
+      txCount: items.length,
+      monthsExceeded,
+      avgExcess: monthsExceeded > 0 ? fromCents(Math.round(totalExcessCents / monthsExceeded)) : 0,
+      pctOfTotal: avgSpent > 0 ? round1((avgMonthly / avgSpent) * 100) : 0,
+      pctOfIncome: avgIncome > 0 ? round1((avgMonthly / avgIncome) * 100) : 0
+    });
+  }
+  categoryStats.sort((a, b) => b.avgMonthly - a.avgMonthly);
+
+  const chronicOverBudget = categoryStats
+    .filter((c) => c.limite > 0 && c.monthsExceeded >= Math.min(2, monthCount))
+    .sort((a, b) => b.avgExcess - a.avgExcess);
+
+  // Gastos hormiga (compras pequeñas repetitivas <= threshold)
+  const smallItems = positiveSpendGastos.filter((g) => safeNum(g.monto) <= threshold);
+  const smallLujoItems = smallItems.filter((g) => g.tipo === 'Lujo');
+  const merchantGroups = new Map();
+
+  for (const g of smallItems) {
+    const key = normalizeMerchantKey(g.comercio);
+    if (!key) continue;
+    if (!merchantGroups.has(key)) {
+      merchantGroups.set(key, { merchant: key, items: [], categoria: g.categoria || 'Por categorizar', tipo: g.tipo });
+    }
+    merchantGroups.get(key).items.push(g);
+  }
+
+  const antExpenses = [];
+  for (const grp of merchantGroups.values()) {
+    const avgTxPerMonth = grp.items.length / monthCount;
+    if (grp.items.length >= 3 && avgTxPerMonth >= 2) {
+      const totalCents = sumCents(grp.items, (x) => x.monto);
+      const avgMonthly = fromCents(Math.round(totalCents / monthCount));
+      antExpenses.push({
+        merchant: grp.merchant,
+        categoria: grp.categoria,
+        tipo: grp.tipo,
+        txCount: grp.items.length,
+        avgTxPerMonth: round1(avgTxPerMonth),
+        avgTicket: fromCents(Math.round(totalCents / grp.items.length)),
+        avgMonthly,
+        annualImpact: round2(avgMonthly * 12)
+      });
+    }
+  }
+  antExpenses.sort((a, b) => b.avgMonthly - a.avgMonthly);
+
+  const smallLujoMonthly = fromCents(Math.round(sumCents(smallLujoItems, (g) => g.monto) / monthCount));
+  const antSummary = {
+    threshold,
+    smallTxCount: smallItems.length,
+    smallLujoMonthly,
+    smallLujoAnnual: round2(smallLujoMonthly * 12),
+    topMerchants: antExpenses.slice(0, 8)
+  };
+
+  // Suscripciones y cargos recurrentes
+  const allMerchantMap = new Map();
+  for (const g of positiveSpendGastos) {
+    const key = normalizeMerchantKey(g.comercio);
+    if (!key) continue;
+    if (!allMerchantMap.has(key)) {
+      allMerchantMap.set(key, { merchant: key, categoria: g.categoria || 'Por categorizar', tipo: g.tipo, byMonth: new Map(), amounts: [] });
+    }
+    const entry = allMerchantMap.get(key);
+    const amt = safeNum(g.monto);
+    entry.amounts.push(amt);
+    entry.byMonth.set(g.mes, (entry.byMonth.get(g.mes) || 0) + toCents(amt));
+  }
+
+  const recurringExpenses = [];
+  const minMonthsRecurring = monthCount >= 2 ? 2 : 1;
+  for (const entry of allMerchantMap.values()) {
+    const monthsSeen = entry.byMonth.size;
+    const isSubCat = entry.categoria.toLowerCase().includes('suscrip');
+    if (monthsSeen < minMonthsRecurring && !isSubCat) continue;
+
+    const txPerSeenMonth = entry.amounts.length / Math.max(1, monthsSeen);
+    if (!isSubCat && txPerSeenMonth > 2.2) continue;
+
+    const avgAmt = entry.amounts.reduce((a, b) => a + b, 0) / entry.amounts.length;
+    const variance = entry.amounts.reduce((a, b) => a + (b - avgAmt) ** 2, 0) / entry.amounts.length;
+    const cv = avgAmt > 0 ? Math.sqrt(variance) / avgAmt : 1;
+
+    if (isSubCat || (monthsSeen >= 2 && cv <= 0.25)) {
+      const totalRecCents = [...entry.byMonth.values()].reduce((a, b) => a + b, 0);
+      const avgMonthly = fromCents(Math.round(totalRecCents / monthCount));
+      recurringExpenses.push({
+        merchant: entry.merchant,
+        categoria: entry.categoria,
+        tipo: entry.tipo,
+        monthsSeen,
+        avgCharge: round2(avgAmt),
+        avgMonthly,
+        annualImpact: round2(avgMonthly * 12)
+      });
+    }
+  }
+  recurringExpenses.sort((a, b) => b.avgMonthly - a.avgMonthly);
+
+  // Patrón Q1/Q2 y fin de semana (Vie-Dom)
+  const q1Cents = sumCents(positiveSpendGastos.filter((g) => g.quincena === 'Q1'), (g) => g.monto);
+  const q2Cents = sumCents(positiveSpendGastos.filter((g) => g.quincena === 'Q2'), (g) => g.monto);
+  const qTotalCents = q1Cents + q2Cents;
+
+  let weekendCents = 0;
+  let weekdayCents = 0;
+  let weekendLujoCents = 0;
+  let totalLujoDatedCents = 0;
+
+  for (const g of positiveSpendGastos) {
+    const dow = getDayOfWeek(g.fecha);
+    if (dow === null) continue;
+    const c = toCents(g.monto);
+    const isWeekend = dow === 0 || dow === 5 || dow === 6;
+    if (isWeekend) {
+      weekendCents += c;
+      if (g.tipo === 'Lujo') weekendLujoCents += c;
+    } else {
+      weekdayCents += c;
+    }
+    if (g.tipo === 'Lujo') totalLujoDatedCents += c;
+  }
+
+  const timingPattern = {
+    q1Avg: fromCents(Math.round(q1Cents / monthCount)),
+    q2Avg: fromCents(Math.round(q2Cents / monthCount)),
+    q1Pct: qTotalCents > 0 ? round1((q1Cents / qTotalCents) * 100) : 0,
+    q2Pct: qTotalCents > 0 ? round1((q2Cents / qTotalCents) * 100) : 0,
+    weekendAvg: fromCents(Math.round(weekendCents / monthCount)),
+    weekdayAvg: fromCents(Math.round(weekdayCents / monthCount)),
+    weekendPct: weekendCents + weekdayCents > 0 ? round1((weekendCents / (weekendCents + weekdayCents)) * 100) : 0,
+    weekendLujoPct: totalLujoDatedCents > 0 ? round1((weekendLujoCents / totalLujoDatedCents) * 100) : 0
+  };
+
+  const emergencyFund = computeEmergencyFundTargets({ avgBasico, avgSpent, currentLiquidity, currentAccumulatedSavings });
+  const insights = buildInsights({
+    avgIncome,
+    avgBasico,
+    avgLujo,
+    estimatedMonthlySavings,
+    actualPct,
+    rule: normRule,
+    deltas,
+    antSummary,
+    chronicOverBudget,
+    timingPattern,
+    emergencyFund
+  });
+
+  return {
+    months: selectedMonths,
+    monthCount,
+    rule: normRule,
+    avgIncome,
+    incomeSource,
+    currentLiquidity,
+    currentAccumulatedSavings,
+    avgBasico,
+    avgLujo,
+    avgSpent,
+    totalRefunds: fromCents(totalRefundsCents),
+    avgAhorroEntries,
+    estimatedMonthlySavings,
+    actualPct,
+    targetAmounts,
+    deltas,
+    categoryStats,
+    chronicOverBudget,
+    antSummary,
+    recurringExpenses: recurringExpenses.slice(0, 12),
+    timingPattern,
+    emergencyFund,
+    insights
+  };
+}
+
+export function computeEmergencyFundTargets({ avgBasico = 0, avgSpent = 0, currentLiquidity = 0, currentAccumulatedSavings = 0 } = {}) {
+  const b = Math.max(0, safeNum(avgBasico));
+  const s = Math.max(0, safeNum(avgSpent));
+  const monthlyBasic = round2(b > 0 ? b : s);
+  const months3 = round2(monthlyBasic * 3);
+  const months6 = round2(monthlyBasic * 6);
+  const currentCoverBase = round2(Math.max(0, safeNum(currentAccumulatedSavings), safeNum(currentLiquidity)));
+  const coveredMonths = monthlyBasic > 0 ? round1(currentCoverBase / monthlyBasic) : 0;
+  return { monthlyBasic, months3, months6, currentCoverBase, coveredMonths };
+}
+
+export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], nowDate = new Date()) {
+  const safeMetas = Array.isArray(metas) ? metas : [];
+  const cutDetails = [];
+  let totalMonthlyCutCents = 0;
+
+  for (const cat of diagnosis?.categoryStats || []) {
+    const rawPct = safeNum(cutsByCategory?.[cat.categoria]);
+    const cutPct = Math.max(0, Math.min(80, rawPct));
+    const savedCents = Math.round((toCents(cat.avgMonthly) * cutPct) / 100);
+    const monthlySaved = fromCents(savedCents);
+    const suggestedLimit = fromCents(Math.max(0, toCents(cat.avgMonthly) - savedCents));
+
+    if (cutPct > 0 || cat.tipoDefault === 'Lujo' || cat.monthsExceeded > 0) {
+      cutDetails.push({
+        categoria: cat.categoria,
+        tipoDefault: cat.tipoDefault,
+        color: cat.color,
+        currentLimit: cat.limite,
+        avgMonthly: cat.avgMonthly,
+        cutPct,
+        monthlySaved,
+        suggestedLimit
+      });
+    }
+    totalMonthlyCutCents += savedCents;
+  }
+
+  const totalMonthlyCut = fromCents(totalMonthlyCutCents);
+  const projectedSpent = fromCents(Math.max(0, toCents(diagnosis?.avgSpent) - totalMonthlyCutCents));
+  const projectedMonthlySavings = fromCents(toCents(diagnosis?.estimatedMonthlySavings) + totalMonthlyCutCents);
+  const projectedAnnualSavings = round2(projectedMonthlySavings * 12);
+  const avgIncome = safeNum(diagnosis?.avgIncome);
+  const projectedSavingsRatePct = avgIncome > 0 ? round1((projectedMonthlySavings / avgIncome) * 100) : 0;
+  const gapToSavingsTarget = avgIncome > 0 ? round2(safeNum(diagnosis?.targetAmounts?.ahorro) - projectedMonthlySavings) : 0;
+
+  const activeMetas = safeMetas.filter((m) => String(m?.estado || 'Activa').toLowerCase() !== 'completada');
+  const totalDeclaredAporte = activeMetas.reduce((acc, m) => acc + Math.max(0, safeNum(m?.aporteMensual)), 0);
+
+  const goalsProjection = safeMetas.map((meta) => {
+    const objetivo = Math.max(0, safeNum(meta?.montoObjetivo));
+    const actual = Math.max(0, safeNum(meta?.ahorroActual));
+    const remaining = round2(Math.max(0, objetivo - actual));
+    const progressPct = objetivo > 0 ? round1(Math.min(100, (actual / objetivo) * 100)) : 0;
+    const isCompleted = (objetivo > 0 && remaining <= 0) || String(meta?.estado || '').toLowerCase() === 'completada';
+
+    const declaredAporte = Math.max(0, safeNum(meta?.aporteMensual));
+    const baseAporte =
+      declaredAporte > 0
+        ? declaredAporte
+        : Math.max(0, safeNum(diagnosis?.estimatedMonthlySavings)) / Math.max(1, activeMetas.length);
+
+    const share = isCompleted
+      ? 0
+      : totalDeclaredAporte > 0 && declaredAporte > 0
+        ? declaredAporte / totalDeclaredAporte
+        : 1 / Math.max(1, activeMetas.length);
+
+    const plannedAporte = round2(baseAporte + totalMonthlyCut * share);
+    const monthsCurrent = isCompleted ? 0 : baseAporte > 0 && remaining > 0 ? Math.ceil(remaining / baseAporte) : null;
+    const monthsWithPlan = isCompleted ? 0 : plannedAporte > 0 && remaining > 0 ? Math.ceil(remaining / plannedAporte) : null;
+
+    return {
+      ...meta,
+      remaining,
+      progressPct,
+      isCompleted,
+      baseAporte: round2(baseAporte),
+      plannedAporte,
+      monthsCurrent,
+      monthsWithPlan,
+      etaCurrent: monthsCurrent === null ? null : addMonthsYM(nowDate, monthsCurrent),
+      etaWithPlan: monthsWithPlan === null ? null : addMonthsYM(nowDate, monthsWithPlan),
+      monthsSaved: monthsCurrent !== null && monthsWithPlan !== null ? Math.max(0, monthsCurrent - monthsWithPlan) : 0
+    };
+  });
+
+  return {
+    totalMonthlyCut,
+    totalAnnualCut: round2(totalMonthlyCut * 12),
+    projectedSpent,
+    projectedMonthlySavings,
+    projectedAnnualSavings,
+    projectedSavingsRatePct,
+    gapToSavingsTarget,
+    cutDetails,
+    goalsProjection
+  };
+}
+
+export function generateAiSummaryMarkdown(diagnosis, simulation, metas = [], { anonymized = false } = {}) {
+  const r = diagnosis.rule;
+  const lines = [];
+
+  lines.push('# Solicitud de Plan Financiero Personalizado');
+  lines.push('');
+  if (anonymized) {
+    lines.push('> Modo Anonimizado: porcentajes relativos sin montos absolutos, comercios ni nombres de metas.');
+    lines.push('');
+  }
+
+  lines.push(
+    `Analiza los últimos **${diagnosis.monthCount} mes(es)** para optimizar ahorro (regla objetivo: **${r.basico}% Básico / ${r.lujo}% Lujo / ${r.ahorro}% Ahorro**).`
+  );
+  lines.push('');
+  lines.push('## 1. Radiografía Actual vs Regla Objetivo');
+  lines.push(`- **Básico:** ${diagnosis.actualPct.basico}% (objetivo ≤ ${r.basico}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.avgBasico)}/mes`}`);
+  lines.push(`- **Lujo:** ${diagnosis.actualPct.lujo}% (objetivo ≤ ${r.lujo}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.avgLujo)}/mes`}`);
+  lines.push(
+    `- **Ahorro estimado:** ${diagnosis.actualPct.ahorro}% (objetivo ≥ ${r.ahorro}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.estimatedMonthlySavings)}/mes`}`
+  );
+  if (!anonymized) {
+    lines.push(`- **Ingreso mensual promedio:** ${fmtUsd(diagnosis.avgIncome)}/mes`);
+    lines.push(
+      `- **Fondo de emergencia sugerido:** 3 meses = ${fmtUsd(diagnosis.emergencyFund.months3)} | 6 meses = ${fmtUsd(diagnosis.emergencyFund.months6)} (cobertura actual: ${diagnosis.emergencyFund.coveredMonths}m)`
+    );
+  } else {
+    lines.push(`- **Cobertura actual de fondo de emergencia:** ~${diagnosis.emergencyFund.coveredMonths} meses de gastos básicos`);
+  }
+
+  lines.push('');
+  lines.push('## 2. Distribución por Categoría');
+  for (const c of diagnosis.categoryStats.slice(0, 12)) {
+    const pctLabel = diagnosis.avgIncome > 0 ? `${c.pctOfIncome}% del ingreso` : `${c.pctOfTotal}% del gasto`;
+    const exc = c.monthsExceeded > 0 ? ` *(excedida ${c.monthsExceeded}/${diagnosis.monthCount} meses)*` : '';
+    if (anonymized) {
+      lines.push(`- **${c.categoria}** (${c.tipoDefault}): ${pctLabel} (${c.pctOfTotal}% del gasto)${exc}`);
+    } else {
+      lines.push(`- **${c.categoria}** (${c.tipoDefault}): ${fmtUsd(c.avgMonthly)}/mes (${pctLabel}, límite ${fmtUsd(c.limite)})${exc}`);
+    }
+  }
+
+  lines.push('');
+  lines.push('## 3. Patrones y Fugas Detectadas');
+  lines.push(`- **Quincenas:** Q1 = ${diagnosis.timingPattern.q1Pct}% · Q2 = ${diagnosis.timingPattern.q2Pct}%`);
+  lines.push(
+    `- **Fin de semana (Vie–Dom):** ${diagnosis.timingPattern.weekendPct}% del gasto total y ${diagnosis.timingPattern.weekendLujoPct}% del gasto en Lujo.`
+  );
+  if (anonymized) {
+    const antPct = diagnosis.avgIncome > 0 ? round1((diagnosis.antSummary.smallLujoMonthly / diagnosis.avgIncome) * 100) : 0;
+    lines.push(`- **Gastos hormiga:** ${diagnosis.antSummary.smallTxCount} compras pequeñas (~${antPct}% del ingreso).`);
+    lines.push(`- **Cargos recurrentes detectados:** ${diagnosis.recurringExpenses.length}.`);
+  } else {
+    lines.push(
+      `- **Gastos hormiga (≤ $${diagnosis.antSummary.threshold}):** ${fmtUsd(diagnosis.antSummary.smallLujoMonthly)}/mes (${fmtUsd(diagnosis.antSummary.smallLujoAnnual)}/año).`
+    );
+    if (diagnosis.antSummary.topMerchants.length > 0) {
+      const topStr = diagnosis.antSummary.topMerchants
+        .slice(0, 5)
+        .map((a) => `${a.merchant} (${a.avgTxPerMonth}/mes, ${fmtUsd(a.avgMonthly)}/mes)`)
+        .join('; ');
+      lines.push(`  - Principales comercios: ${topStr}`);
+    }
+    if (diagnosis.recurringExpenses.length > 0) {
+      const recStr = diagnosis.recurringExpenses
+        .slice(0, 6)
+        .map((x) => `${x.merchant} (${fmtUsd(x.avgMonthly)}/mes)`)
+        .join('; ');
+      lines.push(`- **Suscripciones / recurrentes:** ${recStr}`);
+    }
+  }
+
+  if (simulation && simulation.totalMonthlyCut > 0) {
+    lines.push('');
+    lines.push('## 4. Simulación de Recortes');
+    for (const d of simulation.cutDetails.filter((x) => x.cutPct > 0)) {
+      if (anonymized) {
+        lines.push(`- Recortar **${d.categoria}** en **-${d.cutPct}%**`);
+      } else {
+        lines.push(`- Recortar **${d.categoria}** en **-${d.cutPct}%** → ahorro ${fmtUsd(d.monthlySaved)}/mes (límite sugerido: ${fmtUsd(d.suggestedLimit)})`);
+      }
+    }
+    if (anonymized) {
+      lines.push(`- **Tasa de ahorro proyectada:** ${simulation.projectedSavingsRatePct}%`);
+    } else {
+      lines.push(
+        `- **Ahorro proyectado:** ${fmtUsd(simulation.projectedMonthlySavings)}/mes (${simulation.projectedSavingsRatePct}% · ${fmtUsd(simulation.projectedAnnualSavings)}/año)`
+      );
+    }
+  }
+
+  if (metas.length > 0) {
+    lines.push('');
+    lines.push('## 5. Metas Personales');
+    metas.forEach((m, idx) => {
+      const proj = simulation?.goalsProjection?.find((g) => g.id === m.id);
+      const pct = proj ? `${proj.progressPct}%` : '0%';
+      if (anonymized) {
+        const eta = proj?.monthsWithPlan != null ? `~${proj.monthsWithPlan} meses` : 'sin plazo';
+        lines.push(`- **Meta ${idx + 1}** (${m.categoria || 'General'}, prioridad ${m.prioridad || 'Media'}): avance ${pct}, estimado ${eta}`);
+      } else {
+        const eta = proj?.etaWithPlan ? `estimado ${proj.etaWithPlan} (${proj.monthsWithPlan}m)` : 'sin aporte definido';
+        lines.push(
+          `- **${m.nombre}** (${m.categoria || 'General'}, prioridad ${m.prioridad || 'Media'}): ${fmtUsd(m.ahorroActual)} / ${fmtUsd(m.montoObjetivo)} (${pct}) · ${eta}`
+        );
+      }
+    });
+  }
+
+  lines.push('');
+  lines.push('## Solicitud');
+  lines.push('1. Evalúa la viabilidad de la meta de ahorro y prioriza oportunidades de recorte.');
+  lines.push('2. Propón un plan de acción para los próximos 3 meses.');
+  lines.push('3. Sugiere controles semanales/quincenales para gastos hormiga y fin de semana.');
+
+  return lines.join('\n');
+}
+
+function buildInsights(ctx) {
+  const list = [];
+  if (ctx.avgIncome <= 0) {
+    list.push({
+      severity: 'info',
+      title: 'Falta registrar ingresos en Balance',
+      detail: 'Registra tus ingresos quincenales (Q1 y Q2) para calcular tu tasa real de ahorro y tu regla objetivo.'
+    });
+  } else {
+    if (ctx.deltas.ahorro < 0) {
+      list.push({
+        severity: 'warning',
+        title: `Ahorro debajo de tu objetivo (${ctx.actualPct.ahorro}% vs ${ctx.rule.ahorro}%)`,
+        detail: `Faltan ${fmtUsd(Math.abs(ctx.deltas.ahorro))}/mes para alcanzar el ${ctx.rule.ahorro}% (${fmtUsd(ctx.targetAmounts.ahorro)}/mes).`
+      });
+    } else {
+      list.push({
+        severity: 'ok',
+        title: `Cumples tu objetivo de ahorro (${ctx.actualPct.ahorro}% ≥ ${ctx.rule.ahorro}%)`,
+        detail: `Superas tu objetivo mensual por ${fmtUsd(ctx.deltas.ahorro)}/mes.`
+      });
+    }
+
+    if (ctx.deltas.lujo > 0) {
+      list.push({
+        severity: 'danger',
+        title: `Gasto en Lujo sobre el objetivo (${ctx.actualPct.lujo}% vs ${ctx.rule.lujo}%)`,
+        detail: `Exceso promedio de ${fmtUsd(ctx.deltas.lujo)}/mes (${fmtUsd(ctx.deltas.lujo * 12)}/año).`
+      });
+    }
+  }
+
+  if (ctx.antSummary.smallLujoMonthly >= 25) {
+    list.push({
+      severity: 'warning',
+      title: `Gastos hormiga detectados: ${fmtUsd(ctx.antSummary.smallLujoMonthly)}/mes`,
+      detail: `Compras pequeñas de lujo (≤ $${ctx.antSummary.threshold}) equivalen a ${fmtUsd(ctx.antSummary.smallLujoAnnual)}/año.`
+    });
+  }
+
+  if (ctx.chronicOverBudget.length > 0) {
+    const names = ctx.chronicOverBudget
+      .slice(0, 3)
+      .map((c) => `${c.categoria} (+${fmtUsd(c.avgExcess)})`)
+      .join(', ');
+    list.push({
+      severity: 'danger',
+      title: `${ctx.chronicOverBudget.length} categoría(s) excedidas de forma recurrente`,
+      detail: names
+    });
+  }
+
+  if (ctx.timingPattern.weekendLujoPct >= 55) {
+    list.push({
+      severity: 'info',
+      title: `El ${ctx.timingPattern.weekendLujoPct}% del gasto en Lujo ocurre en fin de semana`,
+      detail: 'Un límite semanal para viernes–domingo ayuda a estabilizar el ahorro mensual.'
+    });
+  }
+
+  if (ctx.emergencyFund.monthlyBasic > 0 && ctx.emergencyFund.coveredMonths < 3) {
+    list.push({
+      severity: 'info',
+      title: `Fondo de emergencia: ${ctx.emergencyFund.coveredMonths} de 3 meses básicos`,
+      detail: `Meta base sugerida: ${fmtUsd(ctx.emergencyFund.months3)} (3 meses de gastos básicos).`
+    });
+  }
+
+  return list;
+}
+
+function getDayOfWeek(isoDate) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? null : d.getDay();
+}
+
+function parseIsoDayMs(isoDate) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isFinite(t) ? t : null;
+}
+
+function addMonthsYM(baseDate, monthsToAdd) {
+  const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + monthsToAdd, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function safeNum(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function clampPct(v) {
+  return Math.max(0, Math.min(100, safeNum(v)));
+}
+
+function toCents(n) {
+  return Math.round(safeNum(n) * 100);
+}
+
+function fromCents(c) {
+  return Math.round(safeNum(c)) / 100;
+}
+
+function sumCents(arr, fn) {
+  let total = 0;
+  for (const item of arr) {
+    total += toCents(fn(item));
+  }
+  return total;
+}
+
+function round1(n) {
+  return Math.round(safeNum(n) * 10) / 10;
+}
+
+function round2(n) {
+  return Math.round(safeNum(n) * 100) / 100;
+}
+
+function fmtUsd(n) {
+  const v = safeNum(n);
+  const sign = v < 0 ? '-' : '';
+  return `${sign}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}

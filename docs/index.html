@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard</title>
+  <link rel="stylesheet" href="css/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <section id="authGate" class="auth-gate">
+    <div class="auth-card">
+      <div class="brand-icon auth-icon" aria-hidden="true">D</div>
+      <h1>Dashboard</h1>
+      <p class="muted small">Acceso privado. Inicia sesión con tu cuenta autorizada para continuar.</p>
+
+      <div id="authQuickActions" class="auth-actions hidden">
+        <button id="btnGateSignIn" class="btn btn-primary full-width">Iniciar sesión con Google</button>
+        <button id="btnGateEditConfig" class="btn btn-ghost full-width">Editar configuración de conexión</button>
+      </div>
+
+      <form id="gateConfigForm" class="auth-form">
+        <div class="field">
+          <label for="gateClientId">Google OAuth Client ID</label>
+          <input id="gateClientId" type="text" class="input" placeholder="xxxx.apps.googleusercontent.com" required />
+        </div>
+        <div class="field">
+          <label for="gateSheetId">URL o ID de Google Sheets</label>
+          <input id="gateSheetId" type="text" class="input" placeholder="https://docs.google.com/spreadsheets/d/..." required />
+        </div>
+        <button type="submit" class="btn btn-primary full-width">Guardar e iniciar sesión</button>
+        <p class="muted small" style="margin:0;text-align:center">
+          Se guarda únicamente en este navegador (<code>localStorage</code>).
+        </p>
+      </form>
+    </div>
+  </section>
+
+  <div id="appShell" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">D</div>
+          <div>
+            <h1>Dashboard</h1>
+            <div class="status-row">
+              <span id="connectionBadge" class="badge badge-live">Conectado</span>
+              <span id="syncTimestamp" class="muted small"></span>
+              <span id="autoSyncBadge" class="badge badge-neutral hidden"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="control-group">
+            <label for="monthSelect" class="sr-only">Período</label>
+            <select id="monthSelect" class="input-select"></select>
+            <select id="quincenaSelect" class="input-select" aria-label="Quincena">
+              <option value="ALL">Todo el mes</option>
+              <option value="Q1">Q1 (1–15)</option>
+              <option value="Q2">Q2 (16–31)</option>
+            </select>
+          </div>
+
+          <div class="action-buttons">
+            <button id="btnAddExpense" class="btn btn-primary">+ Nuevo</button>
+            <button id="btnOpenBalance" class="btn btn-secondary" title="Actualizar ingresos y balance del mes">Balance</button>
+            <button id="btnSync" class="btn btn-outline" title="Sincronizar con Google Sheets">↻</button>
+            <button id="btnOpenSettings" class="btn btn-outline">⚙ Configuración</button>
+            <button id="btnSignOut" class="btn btn-ghost">Salir</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section id="alertsContainer" class="alerts-stack hidden" aria-live="polite"></section>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="inicio" role="tab" aria-selected="true">Inicio</button>
+        <button class="tab" data-tab="movimientos" role="tab" aria-selected="false">
+          Movimientos <span id="reviewBadge" class="pill-count hidden">0</span>
+        </button>
+        <button class="tab" data-tab="planificacion" role="tab" aria-selected="false">Planificación</button>
+      </nav>
+
+      <!-- SECCIÓN A: INICIO -->
+      <section id="tab-inicio" class="tab-panel active">
+        <div class="kpi-grid">
+          <article class="kpi-card">
+            <span class="kpi-label">Gastos del período</span>
+            <strong id="kpiSpent" class="kpi-value">$0.00</strong>
+            <span id="kpiSpentSub" class="kpi-sub">Ingresos: $0.00</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Balance disponible</span>
+            <strong id="kpiRemaining" class="kpi-value">$0.00</strong>
+            <span id="kpiRemainingSub" class="kpi-sub">Liquidez: $0.00</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Ahorro estimado</span>
+            <strong id="kpiSavings" class="kpi-value">$0.00</strong>
+            <span id="kpiSavingsSub" class="kpi-sub">Meta: $0.00</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Presupuesto utilizado</span>
+            <strong id="kpiBudgetPct" class="kpi-value">0%</strong>
+            <span id="kpiBudgetPctSub" class="kpi-sub">Básico 0% · Lujo 0%</span>
+          </article>
+        </div>
+
+        <div class="dashboard-grid">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2>Presupuesto por categoría</h2>
+                <p class="muted small">Clic en una categoría para ver sus movimientos</p>
+              </div>
+              <button id="btnGoBudgets" class="btn btn-ghost btn-sm">Editar límites →</button>
+            </div>
+            <div id="budgetBarsList" class="budget-list"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2>Evolución y ritmo</h2>
+                <p class="muted small">Tendencia reciente o acumulado del período</p>
+              </div>
+              <select id="homeChartMode" class="input-select" aria-label="Modo de gráfica">
+                <option value="evolution" selected>Evolución mensual (6m)</option>
+                <option value="pace">Ritmo del período</option>
+              </select>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="homeEvolutionChart"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <div class="dashboard-grid">
+          <article class="card">
+            <div class="card-header">
+              <h2>Distribución de gastos</h2>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="categoryChart"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2>Últimos movimientos</h2>
+                <p class="muted small">Registros más recientes del período</p>
+              </div>
+              <button id="btnGoTransactions" class="btn btn-ghost btn-sm">Ver todos →</button>
+            </div>
+            <div id="recentTransactionsList" class="compact-list"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECCIÓN B: MOVIMIENTOS -->
+      <section id="tab-movimientos" class="tab-panel">
+        <article class="card">
+          <div class="card-header wrap">
+            <div>
+              <h2>Movimientos y bandeja de revisión</h2>
+              <p class="muted small">Filtra, corrige categorías, identifica importados y revisa posibles duplicados</p>
+            </div>
+            <div class="action-buttons">
+              <button id="btnRegisterIncome" class="btn btn-secondary btn-sm">+ Registrar ingreso</button>
+              <button id="btnAddExpenseInline" class="btn btn-primary btn-sm">+ Nuevo gasto / devolución</button>
+            </div>
+          </div>
+
+          <div class="quick-chips" id="txQuickChips">
+            <button type="button" class="chip active" data-quick-filter="ALL">Todos</button>
+            <button type="button" class="chip" data-quick-filter="REVIEW">Pendientes de revisión <span id="chipReviewCount" class="chip-count">0</span></button>
+            <button type="button" class="chip" data-quick-filter="DUPLICATES">Posibles duplicados <span id="chipDupCount" class="chip-count">0</span></button>
+            <button type="button" class="chip" data-quick-filter="AUTO">Importados auto</button>
+            <button type="button" class="chip" data-quick-filter="REFUND">Devoluciones</button>
+          </div>
+
+          <div class="filter-bar" style="margin-bottom:0.9rem">
+            <input id="searchInput" type="search" class="input" placeholder="Buscar comercio o nota..." />
+            <input id="filterDateFrom" type="date" class="input" aria-label="Desde" title="Fecha desde" />
+            <input id="filterDateTo" type="date" class="input" aria-label="Hasta" title="Fecha hasta" />
+            <select id="filterCategory" class="input-select"></select>
+            <select id="filterCard" class="input-select"></select>
+            <select id="filterTipo" class="input-select">
+              <option value="ALL">Todos los tipos</option>
+              <option value="Básico">Básico</option>
+              <option value="Lujo">Lujo</option>
+              <option value="Ahorro">Ahorro</option>
+              <option value="Devolución">Devolución</option>
+            </select>
+            <button id="btnClearTxFilters" type="button" class="btn btn-ghost btn-sm">Limpiar</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Comercio</th>
+                  <th>Categoría</th>
+                  <th>Tipo</th>
+                  <th class="num">Monto</th>
+                  <th>Tarjeta / Origen</th>
+                  <th class="actions-col">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="transactionsBody"></tbody>
+            </table>
+          </div>
+          <div id="transactionsSummary" class="table-footer"></div>
+        </article>
+      </section>
+
+      <!-- SECCIÓN C: PLANIFICACIÓN -->
+      <section id="tab-planificacion" class="tab-panel">
+        <div class="subtabs" role="tablist">
+          <button type="button" class="subtab active" data-subtab="diagnostico">Diagnóstico y Simulador</button>
+          <button type="button" class="subtab" data-subtab="presupuestos">Presupuestos</button>
+          <button type="button" class="subtab" data-subtab="metas">Metas y Emergencia</button>
+          <button type="button" class="subtab" data-subtab="historico">Comparativa Histórica</button>
+        </div>
+
+        <!-- SUBTAB C1: DIAGNÓSTICO Y SIMULADOR -->
+        <div id="subtab-diagnostico" class="subtab-panel active">
+          <article class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap" style="margin-bottom:0.85rem">
+              <div>
+                <h2>Diagnóstico y simulador de ahorro</h2>
+                <p class="muted small">Análisis local en tu navegador sobre tus datos privados</p>
+              </div>
+              <div class="action-buttons">
+                <select id="planWindowSelect" class="input-select" aria-label="Ventana de análisis">
+                  <option value="3" selected>Últimos 3 meses</option>
+                  <option value="6">Últimos 6 meses</option>
+                  <option value="ALL">Todo el historial</option>
+                </select>
+                <button id="btnOpenAiExport" class="btn btn-secondary">📋 Resumen para IA</button>
+              </div>
+            </div>
+
+            <div class="rule-bar">
+              <div class="rule-presets" id="planRulePresets"></div>
+              <form id="planRuleForm" class="rule-inputs">
+                <label class="rule-input-item">
+                  <span>Básico %</span>
+                  <input id="ruleBasicoInput" type="number" min="0" max="100" step="1" class="input rule-num" />
+                </label>
+                <label class="rule-input-item">
+                  <span>Lujo %</span>
+                  <input id="ruleLujoInput" type="number" min="0" max="100" step="1" class="input rule-num" />
+                </label>
+                <label class="rule-input-item">
+                  <span>Ahorro %</span>
+                  <input id="ruleAhorroInput" type="number" min="0" max="100" step="1" class="input rule-num" />
+                </label>
+                <button type="submit" class="btn btn-outline btn-sm">Aplicar regla</button>
+              </form>
+            </div>
+          </article>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <span class="kpi-label">Tasa de ahorro actual</span>
+              <strong id="planKpiCurrentSave" class="kpi-value">0%</strong>
+              <span id="planKpiCurrentSaveSub" class="kpi-sub"></span>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Ahorro proyectado (plan)</span>
+              <strong id="planKpiProjSave" class="kpi-value ok">$0.00/mes</strong>
+              <span id="planKpiProjSaveSub" class="kpi-sub"></span>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Lujo vs objetivo</span>
+              <strong id="planKpiLujo" class="kpi-value">0%</strong>
+              <span id="planKpiLujoSub" class="kpi-sub"></span>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Fondo emergencia (3M / 6M)</span>
+              <strong id="planKpiEmergency" class="kpi-value">$0.00</strong>
+              <span id="planKpiEmergencySub" class="kpi-sub"></span>
+            </article>
+          </div>
+
+          <article class="card" style="margin-bottom:1rem">
+            <div class="card-header">
+              <h2>Hallazgos principales</h2>
+            </div>
+            <div id="planInsightsList" class="insight-list"></div>
+          </article>
+
+          <div class="dashboard-grid">
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Gastos hormiga y patrón Q1 / Q2</h2>
+                  <p class="muted small">Compras pequeñas repetitivas y distribución semanal</p>
+                </div>
+              </div>
+              <div id="planTimingBox" class="timing-pills"></div>
+              <div id="planAntList" class="compact-list"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Suscripciones y categorías excedidas</h2>
+                  <p class="muted small">Cargos recurrentes y excesos repetidos</p>
+                </div>
+              </div>
+              <div id="planChronicList" class="compact-list" style="margin-bottom:0.85rem"></div>
+              <div id="planRecurringList" class="compact-list"></div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2>Simulador de recortes</h2>
+                <p class="muted small">Ajusta porcentajes por categoría para proyectar tu nuevo ahorro</p>
+              </div>
+              <div class="action-buttons">
+                <button id="btnResetSim" class="btn btn-ghost btn-sm">Reiniciar</button>
+                <button id="btnApplyPlanBudgets" class="btn btn-primary btn-sm">Aplicar recortes a Presupuestos y Balance</button>
+              </div>
+            </div>
+            <div id="planSimulatorList" class="sim-list"></div>
+            <div id="planSimulatorSummary" class="sim-summary"></div>
+          </article>
+        </div>
+
+        <!-- SUBTAB C2: PRESUPUESTOS -->
+        <div id="subtab-presupuestos" class="subtab-panel">
+          <article class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2>Categorías y límites mensuales</h2>
+                <p id="totalBudgetCaption" class="muted small">Define límites mensuales y colores consistentes</p>
+              </div>
+              <button id="btnAddCategory" class="btn btn-primary btn-sm">+ Nueva categoría</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Color</th>
+                    <th>Categoría</th>
+                    <th>Límite mensual (USD)</th>
+                    <th>Tipo por defecto</th>
+                    <th>Activa</th>
+                    <th class="actions-col">Guardar</th>
+                  </tr>
+                </thead>
+                <tbody id="budgetsTableBody"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <!-- SUBTAB C3: METAS Y EMERGENCIA -->
+        <div id="subtab-metas" class="subtab-panel">
+          <article class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap">
+              <div>
+                <h2>Fondo de emergencia recomendado</h2>
+                <p class="muted small">Calculado automáticamente con base en tu promedio real de gastos básicos</p>
+              </div>
+              <button id="btnQuickEmergencyGoal" class="btn btn-outline btn-sm">+ Crear meta Fondo 3M</button>
+            </div>
+            <div id="emergencySummaryBox" class="timing-pills" style="margin-bottom:0"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2>Metas de ahorro</h2>
+                <p class="muted small">Progreso y fecha estimada según tu ritmo actual vs plan simulado</p>
+              </div>
+              <div class="action-buttons">
+                <button id="btnInitMetasSheet" class="btn btn-secondary btn-sm hidden">Crear hoja "Metas"</button>
+                <button id="btnAddGoal" class="btn btn-primary btn-sm">+ Nueva meta</button>
+              </div>
+            </div>
+            <div id="planGoalsContainer" class="goal-grid"></div>
+          </article>
+        </div>
+
+        <!-- SUBTAB C4: COMPARATIVA HISTÓRICA -->
+        <div id="subtab-historico" class="subtab-panel">
+          <article class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap" style="margin-bottom:0">
+              <div>
+                <h2>Comparativa histórica mensual</h2>
+                <p class="muted small">Tendencia de gasto mes a mes y cumplimiento de presupuesto</p>
+              </div>
+              <select id="monthlyRangeSelect" class="input-select" aria-label="Rango histórico">
+                <option value="ALL" selected>Todos los meses</option>
+                <option value="12">Últimos 12 meses</option>
+                <option value="6">Últimos 6 meses</option>
+                <option value="3">Últimos 3 meses</option>
+              </select>
+            </div>
+          </article>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <span class="kpi-label">Promedio mensual</span>
+              <strong id="compAvgSpent" class="kpi-value">$0.00</strong>
+              <span id="compAvgSub" class="kpi-sub"></span>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Mes con mayor gasto</span>
+              <strong id="compMaxSpent" class="kpi-value">$0.00</strong>
+              <span id="compMaxSub" class="kpi-sub">—</span>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Mes con menor gasto</span>
+              <strong id="compMinSpent" class="kpi-value">$0.00</strong>
+              <span id="compMinSub" class="kpi-sub">—</span>
+            </article>
+            <article class="kpi-card">
+              <span class="kpi-label">Meses en presupuesto</span>
+              <strong id="compWithinBudget" class="kpi-value">0 / 0</strong>
+              <span id="compWithinSub" class="kpi-sub"></span>
+            </article>
+          </div>
+
+          <div class="dashboard-grid">
+            <article class="card">
+              <div class="card-header wrap">
+                <h2>Tendencia por línea</h2>
+                <select id="monthlyLineMode" class="input-select" aria-label="Modo de líneas">
+                  <option value="tipo" selected>Total · Básico · Lujo</option>
+                  <option value="categorias">Top 5 categorías</option>
+                </select>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="monthlyLineChart"></canvas>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <h2>Presupuesto vs Gasto real</h2>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="monthlyBudgetBarChart"></canvas>
+              </div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-header">
+              <h2>Resumen histórico</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Mes</th>
+                    <th class="num">Presupuesto</th>
+                    <th class="num">Gasto real</th>
+                    <th class="num">Diferencia</th>
+                    <th class="num">Básico</th>
+                    <th class="num">Lujo</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="monthlyTableBody"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: CONFIGURACIÓN (CONEXIÓN + REGLAS AUTOMÁTICAS) -->
+  <dialog id="settingsModal" class="modal modal-wide">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Configuración</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+
+      <div class="subtabs" style="margin-bottom:0.25rem">
+        <button type="button" class="subtab active" data-settings-tab="conexion">Conexión y Sincronización</button>
+        <button type="button" class="subtab" data-settings-tab="reglas">Reglas Automáticas</button>
+      </div>
+
+      <div id="settings-conexion" class="settings-panel active">
+        <form id="connectForm" class="form-grid">
+          <div class="field full">
+            <label for="cfgClientId">Google OAuth Client ID</label>
+            <input id="cfgClientId" type="text" class="input" placeholder="xxxx.apps.googleusercontent.com" required />
+          </div>
+          <div class="field full">
+            <label for="cfgSheetId">ID o URL de Google Sheets</label>
+            <input id="cfgSheetId" type="text" class="input" placeholder="https://docs.google.com/spreadsheets/d/..." required />
+          </div>
+          <div class="field full">
+            <p class="muted small" style="margin:0">
+              Guardado únicamente en <code>localStorage</code>. El token OAuth solo vive en memoria durante la sesión.
+            </p>
+          </div>
+          <div class="field full">
+            <button type="submit" class="btn btn-primary">Guardar y reconectar</button>
+          </div>
+        </form>
+
+        <div id="syncLogSection" class="sync-log-box">
+          <h4 style="margin:0 0 0.4rem;font-size:0.9rem">Últimas sincronizaciones automáticas (Gmail → Sheets)</h4>
+          <div id="syncLogList" class="compact-list"></div>
+        </div>
+      </div>
+
+      <div id="settings-reglas" class="settings-panel">
+        <div class="card-header wrap" style="margin-bottom:0.65rem">
+          <p class="muted small" style="margin:0">Clasificación automática por palabra clave en el nombre del comercio</p>
+          <div class="action-buttons">
+            <button type="button" id="btnApplyRules" class="btn btn-secondary btn-sm">⚡ Aplicar a pendientes</button>
+            <button type="button" id="btnAddRule" class="btn btn-primary btn-sm">+ Nueva regla</button>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Patrón</th>
+                <th>Categoría</th>
+                <th>Tipo</th>
+                <th class="actions-col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="rulesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cerrar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL: BALANCE E INGRESOS DEL MES -->
+  <dialog id="balanceModal" class="modal modal-wide">
+    <form id="balanceForm" class="modal-box">
+      <div class="modal-header">
+        <h3>Balance e ingresos (<span id="balanceMonthLabel"></span>)</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="balIngresosQ1">Ingresos Q1 (USD)</label>
+          <input id="balIngresosQ1" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="balIngresosQ2">Ingresos Q2 (USD)</label>
+          <input id="balIngresosQ2" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="balMetaAhorro">Meta de ahorro del mes (USD)</label>
+          <input id="balMetaAhorro" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="balAhorroAcum">Ahorro acumulado total (USD)</label>
+          <input id="balAhorroAcum" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="balLiquidez">Liquidez disponible (USD)</label>
+          <input id="balLiquidez" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="balNotas">Notas (opcional)</label>
+          <input id="balNotas" type="text" class="input" placeholder="Notas del mes..." />
+        </div>
+      </div>
+
+      <dl id="balanceSummaryList" class="summary-list"></dl>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar balance</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: AGREGAR / EDITAR MOVIMIENTO -->
+  <dialog id="expenseModal" class="modal">
+    <form id="expenseForm" class="modal-box">
+      <div class="modal-header">
+        <h3 id="expenseModalTitle">Nuevo movimiento</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <input type="hidden" id="expId" />
+      <input type="hidden" id="expRowIndex" />
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="expFecha">Fecha</label>
+          <input id="expFecha" type="date" class="input" required />
+        </div>
+        <div class="field">
+          <label for="expMonto">Monto (USD)</label>
+          <input id="expMonto" type="number" step="0.01" min="0.01" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field full">
+          <label for="expComercio">Comercio / Descripción</label>
+          <input id="expComercio" type="text" class="input" required />
+        </div>
+        <div class="field">
+          <label for="expCategoria">Categoría</label>
+          <select id="expCategoria" class="input-select full-width"></select>
+        </div>
+        <div class="field">
+          <label for="expTipo">Tipo</label>
+          <select id="expTipo" class="input-select full-width">
+            <option value="Básico">Básico</option>
+            <option value="Lujo">Lujo</option>
+            <option value="Ahorro">Ahorro</option>
+            <option value="Devolución">Devolución</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="expTarjeta">Tarjeta / Método</label>
+          <input id="expTarjeta" type="text" class="input" placeholder="Tarjeta o Efectivo" />
+        </div>
+        <div class="field">
+          <label for="expNotas">Notas (opcional)</label>
+          <input id="expNotas" type="text" class="input" placeholder="Detalle adicional..." />
+        </div>
+      </div>
+
+      <div id="saveRuleBox" class="rule-suggestion hidden">
+        <label class="checkbox-row">
+          <input id="expCreateRule" type="checkbox" />
+          <span><strong>Crear regla automática</strong> para este comercio</span>
+        </label>
+        <div id="rulePatternWrap" class="hidden">
+          <label for="expRulePattern" class="small muted">Patrón a detectar (mayúsculas):</label>
+          <input id="expRulePattern" type="text" class="input" />
+          <label class="checkbox-row small">
+            <input id="expApplyExisting" type="checkbox" checked />
+            <span>Aplicar también a otros registros pendientes</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btnDeleteExpense" class="btn btn-danger hidden">Eliminar</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: NUEVA CATEGORÍA -->
+  <dialog id="categoryModal" class="modal">
+    <form id="categoryForm" class="modal-box">
+      <div class="modal-header">
+        <h3>Nueva categoría</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <div class="form-grid">
+        <div class="field full">
+          <label for="catName">Nombre de categoría</label>
+          <input id="catName" type="text" class="input" placeholder="Nombre..." required />
+        </div>
+        <div class="field">
+          <label for="catLimit">Límite mensual (USD)</label>
+          <input id="catLimit" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="catTipo">Tipo por defecto</label>
+          <select id="catTipo" class="input-select full-width">
+            <option value="Básico">Básico</option>
+            <option value="Lujo">Lujo</option>
+            <option value="Ahorro">Ahorro</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="catColor">Color</label>
+          <input id="catColor" type="color" class="input-color" value="#10b981" />
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Crear categoría</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: NUEVA REGLA -->
+  <dialog id="ruleModal" class="modal">
+    <form id="ruleForm" class="modal-box">
+      <div class="modal-header">
+        <h3>Nueva regla automática</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <div class="form-grid">
+        <div class="field full">
+          <label for="rulePattern">Texto clave del comercio</label>
+          <input id="rulePattern" type="text" class="input" placeholder="Palabra clave..." required />
+        </div>
+        <div class="field">
+          <label for="ruleCategory">Categoría</label>
+          <select id="ruleCategory" class="input-select full-width"></select>
+        </div>
+        <div class="field">
+          <label for="ruleTipo">Tipo</label>
+          <select id="ruleTipo" class="input-select full-width">
+            <option value="Básico">Básico</option>
+            <option value="Lujo">Lujo</option>
+            <option value="Ahorro">Ahorro</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar regla</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: META PERSONAL -->
+  <dialog id="goalModal" class="modal">
+    <form id="goalForm" class="modal-box">
+      <div class="modal-header">
+        <h3 id="goalModalTitle">Nueva meta</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <input type="hidden" id="goalId" />
+      <input type="hidden" id="goalRowIndex" />
+
+      <div class="form-grid">
+        <div class="field full">
+          <label for="goalNombre">Nombre de la meta</label>
+          <input id="goalNombre" type="text" class="input" placeholder="Nombre de la meta..." required />
+        </div>
+        <div class="field">
+          <label for="goalCategoria">Categoría</label>
+          <select id="goalCategoria" class="input-select full-width">
+            <option value="Emergencia">Emergencia</option>
+            <option value="Ahorro / Inversión">Ahorro / Inversión</option>
+            <option value="Viaje">Viaje</option>
+            <option value="Compra grande">Compra grande</option>
+            <option value="Deuda">Deuda</option>
+            <option value="Personal">Personal</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="goalPrioridad">Prioridad</label>
+          <select id="goalPrioridad" class="input-select full-width">
+            <option value="Alta">Alta</option>
+            <option value="Media" selected>Media</option>
+            <option value="Baja">Baja</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="goalObjetivo">Monto objetivo (USD)</label>
+          <input id="goalObjetivo" type="number" step="0.01" min="1" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="goalActual">Ahorro actual (USD)</label>
+          <input id="goalActual" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="goalAporte">Aporte mensual (USD)</label>
+          <input id="goalAporte" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+        </div>
+        <div class="field">
+          <label for="goalFecha">Fecha objetivo (opcional)</label>
+          <input id="goalFecha" type="month" class="input" />
+        </div>
+        <div class="field">
+          <label for="goalEstado">Estado</label>
+          <select id="goalEstado" class="input-select full-width">
+            <option value="Activa">Activa</option>
+            <option value="Pausada">Pausada</option>
+            <option value="Completada">Completada</option>
+          </select>
+        </div>
+        <div class="field full">
+          <label for="goalNotas">Notas (opcional)</label>
+          <input id="goalNotas" type="text" class="input" placeholder="Detalle opcional..." />
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btnDeleteGoal" class="btn btn-danger hidden">Eliminar</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar meta</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: RESUMEN PARA IA -->
+  <dialog id="aiExportModal" class="modal modal-wide">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Resumen financiero para analizar con IA</h3>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <p class="muted small" style="margin:0">
+        Elige modo completo (para tu cuenta personal) o anonimizado (solo porcentajes, sin montos ni comercios).
+      </p>
+      <div class="ai-mode-switch">
+        <label class="checkbox-pill">
+          <input type="radio" name="aiExportMode" value="full" checked />
+          <span>Completo (cuenta personal)</span>
+        </label>
+        <label class="checkbox-pill">
+          <input type="radio" name="aiExportMode" value="anon" />
+          <span>Anonimizado (solo %, sin $ ni comercios)</span>
+        </label>
+      </div>
+      <textarea id="aiExportText" class="input ai-textarea" readonly rows="14"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cerrar</button>
+        <button type="button" id="btnCopyAiSummary" class="btn btn-primary">📋 Copiar al portapapeles</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+</body>
+</html>
