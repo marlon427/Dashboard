@@ -7,12 +7,15 @@ const plannerSrc = readFileSync(new URL('../docs/js/planner.js', import.meta.url
 const {
   buildFinancialDiagnosis,
   computeEmergencyFundTargets,
+  computeSavingsAllocation,
   simulateSavingsPlan,
   generateAiSummaryMarkdown,
   detectPotentialDuplicates,
   normalizeRule,
   parsePersonalGoalMeta,
-  formatPersonalGoalNotes
+  formatPersonalGoalNotes,
+  parseGoalMetaFlags,
+  formatFinancialGoalNotes
 } = await import(`data:text/javascript;base64,${Buffer.from(plannerSrc, 'utf8').toString('base64')}`);
 
 function buildSyntheticFixture() {
@@ -232,4 +235,92 @@ test('categoryStats expone topMerchants y fugas, y metas personales no alteran m
   assert.deepEqual(diagSingle.months, ['2026-03']);
   assert.equal(diagSingle.avgBasico, 100);
   assert.equal(diagSingle.avgLujo, 80);
+});
+
+test('computeSavingsAllocation reparte ahorro acumulado en sobres e ignora emergencia, externas y ejecutadas', () => {
+  const emergencyFund = { monthlyBasic: 100, months3: 300, months6: 600 };
+  const metas = [
+    {
+      id: 'g-car',
+      nombre: 'SYNTHETIC_PURCHASE_GOAL',
+      categoria: 'Compra grande',
+      montoObjetivo: 250,
+      ahorroActual: 60,
+      aporteMensual: 50,
+      estado: 'Completada', // estado desincronizado con 24% -> aún debe contar como activa
+      notas: ''
+    },
+    {
+      id: 'g-emerg',
+      nombre: 'SYNTHETIC_EMERGENCY_GOAL',
+      categoria: 'Emergencia',
+      montoObjetivo: 300,
+      ahorroActual: 200,
+      estado: 'Activa',
+      notas: ''
+    },
+    {
+      id: 'g-ext',
+      nombre: 'SYNTHETIC_EXTERNAL_GOAL',
+      categoria: 'Viaje',
+      montoObjetivo: 150,
+      ahorroActual: 50,
+      estado: 'Activa',
+      notas: formatFinancialGoalNotes('Cuenta aparte', { external: true })
+    },
+    {
+      id: 'g-done',
+      nombre: 'SYNTHETIC_EXECUTED_GOAL',
+      categoria: 'Compra grande',
+      montoObjetivo: 120,
+      ahorroActual: 120,
+      estado: 'Completada',
+      notas: formatFinancialGoalNotes('Pagado', { executed: true })
+    },
+    {
+      id: 'g-pers',
+      nombre: 'SYNTHETIC_PERSONAL_GOAL',
+      categoria: 'Hábito',
+      montoObjetivo: 100,
+      ahorroActual: 40,
+      estado: 'En progreso',
+      notas: formatPersonalGoalNotes('', '%')
+    }
+  ];
+
+  const alloc = computeSavingsAllocation({
+    currentAccumulatedSavings: 400,
+    currentLiquidity: 0,
+    emergencyFund,
+    metas
+  });
+
+  assert.equal(alloc.totalSavings, 400);
+  assert.equal(alloc.allocatedToday, 60);
+  assert.equal(alloc.unallocatedSavings, 340);
+  assert.equal(alloc.overAllocated, 0);
+  assert.equal(alloc.committedTarget, 250);
+  assert.equal(alloc.remainingToCommit, 190);
+  assert.equal(alloc.afterGoalsSavings, 150);
+  assert.equal(alloc.neededToKeepEmergency3M, 150);
+  assert.equal(alloc.freeCoveredMonths, 3.4);
+  assert.equal(alloc.afterGoalsCoveredMonths, 1.5);
+  assert.equal(alloc.buckets.length, 2);
+
+  const extFlags = parseGoalMetaFlags(metas[2]);
+  assert.equal(extFlags.isExternal, true);
+  assert.equal(extFlags.deductsFromSavings, false);
+  assert.equal(extFlags.cleanNotes, 'Cuenta aparte');
+
+  const doneFlags = parseGoalMetaFlags(metas[3]);
+  assert.equal(doneFlags.isExecuted, true);
+
+  // Sobre-asignación: no produce negativos en unallocatedSavings
+  const over = computeSavingsAllocation({
+    currentAccumulatedSavings: 50,
+    emergencyFund,
+    metas: [metas[0]]
+  });
+  assert.equal(over.unallocatedSavings, 0);
+  assert.equal(over.overAllocated, 10);
 });

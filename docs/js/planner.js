@@ -80,6 +80,38 @@ export function formatPersonalGoalNotes(cleanNotes, unit = '%') {
   return clean ? `${tag} ${clean}` : tag;
 }
 
+export function parseGoalMetaFlags(meta) {
+  const p = parsePersonalGoalMeta(meta);
+  const catLower = String(meta?.categoria || '').trim().toLowerCase();
+  const isEmergency = !p.isPersonal && catLower.includes('emergencia');
+  let notes = p.cleanNotes;
+  const isExternal = /\[Externo\]/i.test(notes);
+  const isExecuted = /\[Ejecutada\]/i.test(notes);
+  notes = notes.replace(/\[Externo\]/gi, '').replace(/\[Ejecutada\]/gi, '').replace(/\s+/g, ' ').trim();
+  const deductsFromSavings = !p.isPersonal && !isEmergency && !isExternal;
+  return {
+    isPersonal: p.isPersonal,
+    unit: p.unit,
+    isEmergency,
+    isExternal,
+    isExecuted,
+    deductsFromSavings,
+    cleanNotes: notes
+  };
+}
+
+export function formatFinancialGoalNotes(cleanNotes, { external = false, executed = false } = {}) {
+  const base = String(cleanNotes || '')
+    .replace(/\[Externo\]/gi, '')
+    .replace(/\[Ejecutada\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tags = [];
+  if (external) tags.push('[Externo]');
+  if (executed) tags.push('[Ejecutada]');
+  return [...tags, base].filter(Boolean).join(' ');
+}
+
 /**
  * Detecta posibles transacciones duplicadas (mismo comercio normalizado, mismo monto y fecha dentro de ±1 día).
  */
@@ -503,6 +535,102 @@ export function computeEmergencyFundTargets({ avgBasico = 0, avgSpent = 0, curre
   return { monthlyBasic, months3, months6, currentCoverBase, coveredMonths };
 }
 
+const BUCKET_COLORS = ['#2563eb', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#ea580c'];
+
+export function computeSavingsAllocation({
+  currentAccumulatedSavings = 0,
+  currentLiquidity = 0,
+  emergencyFund = null,
+  metas = []
+} = {}) {
+  const safeMetas = Array.isArray(metas) ? metas : [];
+  const totalSavingsCents = Math.max(0, toCents(currentAccumulatedSavings), toCents(currentLiquidity));
+  const monthlyBasic = Math.max(0, safeNum(emergencyFund?.monthlyBasic));
+  const emergency3MCents = toCents(emergencyFund?.months3 || monthlyBasic * 3);
+
+  let allocatedTodayCents = 0;
+  let committedTargetCents = 0;
+  let remainingToCommitCents = 0;
+  const goalBuckets = [];
+
+  for (const meta of safeMetas) {
+    if (!meta) continue;
+    const flags = parseGoalMetaFlags(meta);
+    if (!flags.deductsFromSavings || flags.isExecuted) continue;
+
+    const objetivoCents = Math.max(0, toCents(meta.montoObjetivo));
+    const actualCents = Math.max(0, toCents(meta.ahorroActual));
+    const estadoLower = String(meta.estado || '').toLowerCase();
+    // Si ya está marcada completada y llegó al objetivo (o no tiene saldo pendiente), no vuelve a comprometer dinero.
+    if (estadoLower === 'completada' && (objetivoCents <= 0 || actualCents >= objetivoCents)) continue;
+
+    allocatedTodayCents += actualCents;
+    committedTargetCents += objetivoCents;
+    remainingToCommitCents += Math.max(0, objetivoCents - actualCents);
+
+    if (actualCents > 0) {
+      goalBuckets.push({
+        id: meta.id,
+        label: String(meta.nombre || meta.categoria || 'Meta'),
+        amount: fromCents(actualCents),
+        amountCents: actualCents,
+        target: fromCents(objetivoCents),
+        color: BUCKET_COLORS[goalBuckets.length % BUCKET_COLORS.length],
+        isFree: false
+      });
+    }
+  }
+
+  const unallocatedCents = Math.max(0, totalSavingsCents - allocatedTodayCents);
+  const overAllocatedCents = Math.max(0, allocatedTodayCents - totalSavingsCents);
+  const afterGoalsCents = totalSavingsCents - committedTargetCents;
+  const neededToKeepEmergency3MCents = Math.max(0, emergency3MCents + committedTargetCents - totalSavingsCents);
+
+  const totalSavings = fromCents(totalSavingsCents);
+  const allocatedToday = fromCents(allocatedTodayCents);
+  const unallocatedSavings = fromCents(unallocatedCents);
+  const overAllocated = fromCents(overAllocatedCents);
+  const committedTarget = fromCents(committedTargetCents);
+  const remainingToCommit = fromCents(remainingToCommitCents);
+  const afterGoalsSavings = fromCents(afterGoalsCents);
+  const neededToKeepEmergency3M = fromCents(neededToKeepEmergency3MCents);
+
+  const freeCoveredMonths = monthlyBasic > 0 ? round1(unallocatedSavings / monthlyBasic) : 0;
+  const afterGoalsCoveredMonths = monthlyBasic > 0 ? round1(Math.max(0, afterGoalsSavings) / monthlyBasic) : 0;
+
+  const barDenomCents = Math.max(totalSavingsCents, allocatedTodayCents, 1);
+  const buckets = goalBuckets.map((b) => ({
+    ...b,
+    pct: round1((b.amountCents / barDenomCents) * 100)
+  }));
+  if (unallocatedCents > 0 || buckets.length === 0) {
+    buckets.push({
+      id: 'free-savings',
+      label: 'Ahorro libre (Emergencia)',
+      amount: unallocatedSavings,
+      amountCents: unallocatedCents,
+      target: fromCents(emergency3MCents),
+      color: '#16a34a',
+      isFree: true,
+      pct: totalSavingsCents > 0 ? round1((unallocatedCents / barDenomCents) * 100) : 0
+    });
+  }
+
+  return {
+    totalSavings,
+    allocatedToday,
+    unallocatedSavings,
+    overAllocated,
+    committedTarget,
+    remainingToCommit,
+    afterGoalsSavings,
+    neededToKeepEmergency3M,
+    freeCoveredMonths,
+    afterGoalsCoveredMonths,
+    buckets
+  };
+}
+
 export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], nowDate = new Date()) {
   const safeMetas = Array.isArray(metas) ? metas : [];
   const cutDetails = [];
@@ -538,25 +666,47 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
   const projectedSavingsRatePct = avgIncome > 0 ? round1((projectedMonthlySavings / avgIncome) * 100) : 0;
   const gapToSavingsTarget = avgIncome > 0 ? round2(safeNum(diagnosis?.targetAmounts?.ahorro) - projectedMonthlySavings) : 0;
 
-  const activeFinancialMetas = safeMetas.filter(
-    (m) => !parsePersonalGoalMeta(m).isPersonal && String(m?.estado || 'Activa').toLowerCase() !== 'completada'
-  );
+  const savingsAllocation = computeSavingsAllocation({
+    currentAccumulatedSavings: diagnosis?.currentAccumulatedSavings,
+    currentLiquidity: diagnosis?.currentLiquidity,
+    emergencyFund: diagnosis?.emergencyFund,
+    metas: safeMetas
+  });
+
+  const activeFinancialMetas = safeMetas.filter((m) => {
+    const f = parseGoalMetaFlags(m);
+    if (f.isPersonal || f.isExecuted) return false;
+    const obj = Math.max(0, safeNum(m?.montoObjetivo));
+    const act = Math.max(0, safeNum(m?.ahorroActual));
+    if (obj > 0 && act >= obj) return false;
+    if (obj <= 0 && String(m?.estado || '').toLowerCase() === 'completada') return false;
+    return true;
+  });
   const totalDeclaredAporte = activeFinancialMetas.reduce((acc, m) => acc + Math.max(0, safeNum(m?.aporteMensual)), 0);
 
   const goalsProjection = safeMetas.map((meta) => {
-    const personalInfo = parsePersonalGoalMeta(meta);
+    const flags = parseGoalMetaFlags(meta);
     const objetivo = Math.max(0, safeNum(meta?.montoObjetivo));
     const actual = Math.max(0, safeNum(meta?.ahorroActual));
     const remaining = round2(Math.max(0, objetivo - actual));
     const progressPct = objetivo > 0 ? round1(Math.min(100, (actual / objetivo) * 100)) : 0;
-    const isCompleted = (objetivo > 0 && remaining <= 0) || String(meta?.estado || '').toLowerCase() === 'completada';
+    const estadoCompleted = String(meta?.estado || '').toLowerCase() === 'completada';
+    const isCompleted = flags.isPersonal
+      ? (objetivo > 0 && remaining <= 0) || estadoCompleted
+      : flags.isExecuted || (objetivo > 0 ? remaining <= 0 : estadoCompleted);
+    const hasStatusMismatch = !flags.isPersonal && estadoCompleted && !flags.isExecuted && objetivo > 0 && remaining > 0;
 
-    if (personalInfo.isPersonal) {
+    if (flags.isPersonal) {
       return {
         ...meta,
         isPersonal: true,
-        unit: personalInfo.unit,
-        cleanNotes: personalInfo.cleanNotes,
+        isEmergency: false,
+        isExternal: false,
+        isExecuted: false,
+        deductsFromSavings: false,
+        hasStatusMismatch: false,
+        unit: flags.unit,
+        cleanNotes: flags.cleanNotes,
         remaining,
         progressPct,
         isCompleted,
@@ -566,7 +716,8 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
         monthsWithPlan: null,
         etaCurrent: null,
         etaWithPlan: null,
-        monthsSaved: 0
+        monthsSaved: 0,
+        afterExecutionSavings: null
       };
     }
 
@@ -585,12 +736,19 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
     const plannedAporte = round2(baseAporte + totalMonthlyCut * share);
     const monthsCurrent = isCompleted ? 0 : baseAporte > 0 && remaining > 0 ? Math.ceil(remaining / baseAporte) : null;
     const monthsWithPlan = isCompleted ? 0 : plannedAporte > 0 && remaining > 0 ? Math.ceil(remaining / plannedAporte) : null;
+    const afterExecutionSavings =
+      flags.deductsFromSavings && !flags.isExecuted ? round2(savingsAllocation.totalSavings - objetivo) : null;
 
     return {
       ...meta,
       isPersonal: false,
+      isEmergency: flags.isEmergency,
+      isExternal: flags.isExternal,
+      isExecuted: flags.isExecuted,
+      deductsFromSavings: flags.deductsFromSavings,
+      hasStatusMismatch,
       unit: 'USD',
-      cleanNotes: personalInfo.cleanNotes,
+      cleanNotes: flags.cleanNotes,
       remaining,
       progressPct,
       isCompleted,
@@ -600,7 +758,8 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
       monthsWithPlan,
       etaCurrent: monthsCurrent === null ? null : addMonthsYM(nowDate, monthsCurrent),
       etaWithPlan: monthsWithPlan === null ? null : addMonthsYM(nowDate, monthsWithPlan),
-      monthsSaved: monthsCurrent !== null && monthsWithPlan !== null ? Math.max(0, monthsCurrent - monthsWithPlan) : 0
+      monthsSaved: monthsCurrent !== null && monthsWithPlan !== null ? Math.max(0, monthsCurrent - monthsWithPlan) : 0,
+      afterExecutionSavings
     };
   });
 
@@ -613,7 +772,8 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
     projectedSavingsRatePct,
     gapToSavingsTarget,
     cutDetails,
-    goalsProjection
+    goalsProjection,
+    savingsAllocation
   };
 }
 

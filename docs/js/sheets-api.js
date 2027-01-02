@@ -1,4 +1,4 @@
-import { GOOGLE_SCOPE, SHEETS } from './config.js?v=20270102-5';
+import { GOOGLE_SCOPE, SHEETS } from './config.js?v=20270102-6';
 
 const BASE_URL = 'https://sheets.googleapis.com/v4/spreadsheets';
 const SHEET_CAPS_KEY = 'dashboard_sheet_caps_v1';

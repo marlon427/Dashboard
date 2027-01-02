@@ -1098,3 +1098,43 @@ body {
   color: var(--muted);
   margin: 0;
 }
+
+/* Distribución de ahorro por sobres */
+.alloc-bar {
+  display: flex;
+  height: 16px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e9efec;
+  margin-bottom: 0.65rem;
+}
+
+.alloc-segment {
+  height: 100%;
+  transition: width 0.25s ease;
+  min-width: 4px;
+}
+
+.alloc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.82rem;
+}
+
+.alloc-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.goal-impact-note {
+  font-size: 0.78rem;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}

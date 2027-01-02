@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://accounts.google.com" crossorigin />
   <link rel="preconnect" href="https://sheets.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="css/styles.css?v=20270102-5" />
+  <link rel="stylesheet" href="css/styles.css?v=20270102-6" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="js/app.js?v=20270102-5"></script>
+  <script type="module" src="js/app.js?v=20270102-6"></script>
 </head>
 <body>
   <section id="authGate" class="auth-gate">
@@ -399,12 +399,15 @@
           <article class="card" style="margin-bottom:1rem">
             <div class="card-header wrap">
               <div>
-                <h2>Fondo de emergencia recomendado</h2>
-                <p class="muted small">Calculado automáticamente con base en tu promedio real de gastos básicos</p>
+                <h2>Distribución de tu ahorro y Fondo de emergencia</h2>
+                <p class="muted small">Cuánto de tu ahorro acumulado está apartado en metas hoy vs cuánto te queda libre para emergencias</p>
               </div>
               <button id="btnQuickEmergencyGoal" class="btn btn-outline btn-sm">+ Crear meta Fondo 3M</button>
             </div>
-            <div id="emergencySummaryBox" class="timing-pills" style="margin-bottom:0"></div>
+            <div id="savingsAllocBar" class="alloc-bar"></div>
+            <div id="savingsAllocLegend" class="alloc-legend"></div>
+            <div id="emergencySummaryBox" class="timing-pills" style="margin-bottom:0.65rem"></div>
+            <div id="savingsImpactBanner" class="hidden"></div>
           </article>
 
           <article class="card">
@@ -824,6 +827,12 @@
             <option value="Pausada">Pausada</option>
             <option value="Completada">Completada</option>
           </select>
+        </div>
+        <div id="goalDeductsWrap" class="field full">
+          <label class="checkbox-row">
+            <input id="goalDeductsFromSavings" type="checkbox" checked />
+            <span><strong>Sale de mi Ahorro acumulado</strong> (se aparta de tu ahorro libre y se descuenta al comprarla)</span>
+          </label>
         </div>
         <div class="field full">
           <label for="goalNotas">Notas o próximo paso (opcional)</label>
