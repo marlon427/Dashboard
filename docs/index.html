@@ -24,17 +24,22 @@
       <form id="gateConfigForm" class="auth-form">
         <div class="field">
           <label for="gateClientId">Google OAuth Client ID</label>
-          <input id="gateClientId" type="text" class="input" placeholder="xxxx.apps.googleusercontent.com" required />
+          <input id="gateClientId" type="text" class="input" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" autocapitalize="off" spellcheck="false" required />
         </div>
         <div class="field">
           <label for="gateSheetId">URL o ID de Google Sheets</label>
-          <input id="gateSheetId" type="text" class="input" placeholder="https://docs.google.com/spreadsheets/d/..." required />
+          <input id="gateSheetId" type="text" class="input" placeholder="https://docs.google.com/spreadsheets/d/..." autocomplete="off" autocapitalize="off" spellcheck="false" required />
         </div>
-        <button type="submit" class="btn btn-primary full-width">Guardar e iniciar sesión</button>
+        <button id="btnGateConfigSubmit" type="submit" class="btn btn-primary full-width">Guardar e iniciar sesión</button>
         <p class="muted small" style="margin:0;text-align:center">
           Se guarda únicamente en este navegador (<code>localStorage</code>).
         </p>
       </form>
+
+      <div id="authGateStatus" class="auth-status hidden" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="authGateStatusText">Conectando con Google...</span>
+      </div>
     </div>
   </section>
 

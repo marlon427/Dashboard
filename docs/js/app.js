@@ -1,6 +1,6 @@
 import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js';
 import { GoogleSheetsClient } from './sheets-api.js';
-import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel } from './charts.js';
+import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js';
 import {
   RULE_PRESETS,
   DEFAULT_RULE,
@@ -40,6 +40,10 @@ function savePlannerPrefs(prefs) {
 
 const sheets = new GoogleSheetsClient();
 const initialPlannerPrefs = loadPlannerPrefs();
+let isAuthFlowInProgress = false;
+let pendingDashboardReveal = false;
+let lastAuthTransitionAt = 0;
+let revealCleanupTimer = null;
 
 const state = {
   authenticated: false,
@@ -80,6 +84,92 @@ document.addEventListener('DOMContentLoaded', () => {
   refreshAuthGate();
 });
 
+function dismissMobileKeyboard() {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body) {
+    active.blur();
+  }
+}
+
+function setAuthGateLoading(loading, message = 'Conectando con Google...') {
+  const statusEl = document.getElementById('authGateStatus');
+  const textEl = document.getElementById('authGateStatusText');
+  if (textEl && message) textEl.textContent = message;
+  if (statusEl) statusEl.classList.toggle('hidden', !loading);
+
+  for (const id of ['btnGateSignIn', 'btnGateEditConfig', 'btnGateConfigSubmit']) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = loading;
+  }
+}
+
+function flushDashboardPaint({ animate = false, resetScroll = false } = {}) {
+  if (!state.authenticated) return;
+
+  dismissMobileKeyboard();
+
+  const authGate = document.getElementById('authGate');
+  const appShell = document.getElementById('appShell');
+  if (!authGate || !appShell) return;
+
+  authGate.classList.add('hidden');
+  appShell.classList.remove('hidden');
+
+  if (resetScroll) {
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }
+
+  // Fuerza reflow y repintado en navegadores móviles tras volver del popup OAuth o cerrar el teclado.
+  appShell.classList.remove('app-shell-entering');
+  void appShell.offsetHeight;
+
+  requestAnimationFrame(() => {
+    if (!state.authenticated) return;
+    if (animate) {
+      appShell.classList.add('app-shell-entering');
+      clearTimeout(revealCleanupTimer);
+      revealCleanupTimer = setTimeout(() => {
+        appShell.classList.remove('app-shell-entering');
+        resizeActiveCharts();
+      }, 280);
+    } else {
+      appShell.style.transform = 'translateZ(0)';
+      void appShell.offsetHeight;
+      requestAnimationFrame(() => {
+        appShell.style.transform = '';
+        resizeActiveCharts();
+      });
+    }
+
+    requestAnimationFrame(() => {
+      resizeActiveCharts();
+    });
+  });
+}
+
+function handleViewportResume() {
+  if (!state.authenticated || document.visibilityState === 'hidden') return;
+  if (!pendingDashboardReveal && window.scrollY > 20) {
+    lastAuthTransitionAt = 0;
+    return;
+  }
+  const withinTransitionWindow = Date.now() - lastAuthTransitionAt < 4000;
+  if (!pendingDashboardReveal && !withinTransitionWindow) return;
+
+  const shouldAnimate = pendingDashboardReveal;
+  pendingDashboardReveal = false;
+  flushDashboardPaint({
+    animate: shouldAnimate,
+    resetScroll: shouldAnimate || window.scrollY < 40
+  });
+}
+
 function refreshAuthGate() {
   const cfg = loadConfig();
   const hasCfg = Boolean(cfg.clientId && cfg.spreadsheetId);
@@ -91,10 +181,19 @@ function refreshAuthGate() {
     document.getElementById('cfgSheetId').value = cfg.spreadsheetId;
   }
 
-  document.getElementById('authGate').classList.toggle('hidden', state.authenticated);
-  document.getElementById('appShell').classList.toggle('hidden', !state.authenticated);
+  if (state.authenticated) {
+    dismissMobileKeyboard();
+    setAuthGateLoading(false);
+  }
 
-  if (!state.authenticated) {
+  const authGate = document.getElementById('authGate');
+  const appShell = document.getElementById('appShell');
+  authGate.classList.toggle('hidden', state.authenticated);
+  appShell.classList.toggle('hidden', !state.authenticated);
+
+  if (state.authenticated) {
+    void appShell.offsetHeight;
+  } else {
     document.getElementById('authQuickActions').classList.toggle('hidden', !hasCfg);
     document.getElementById('gateConfigForm').classList.toggle('hidden', hasCfg);
   }
@@ -102,6 +201,10 @@ function refreshAuthGate() {
 
 async function syncFromGoogleSheets() {
   setBusy(true);
+  const wasAuthenticated = state.authenticated;
+  if (!wasAuthenticated) {
+    setAuthGateLoading(true, 'Cargando datos del dashboard...');
+  }
   try {
     const data = await sheets.loadAll();
     state.authenticated = true;
@@ -119,6 +222,21 @@ async function syncFromGoogleSheets() {
     ensureSelectedMonth();
     renderAll();
 
+    if (!wasAuthenticated) {
+      lastAuthTransitionAt = Date.now();
+      if (document.visibilityState === 'hidden') {
+        pendingDashboardReveal = true;
+      } else {
+        pendingDashboardReveal = false;
+        flushDashboardPaint({ animate: true, resetScroll: true });
+      }
+      setTimeout(() => {
+        if (state.authenticated && document.visibilityState !== 'hidden' && window.scrollY < 40) {
+          flushDashboardPaint({ animate: false, resetScroll: true });
+        }
+      }, 350);
+    }
+
     const timeStr = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     document.getElementById('syncTimestamp').textContent = `Actualizado ${timeStr}`;
     renderAutoSyncStatus();
@@ -126,6 +244,7 @@ async function syncFromGoogleSheets() {
   } catch (err) {
     showToast(`Error al sincronizar: ${sheets.sanitizeMessage(err?.message)}`, true);
   } finally {
+    if (!state.authenticated) setAuthGateLoading(false);
     setBusy(false);
   }
 }
@@ -133,6 +252,10 @@ async function syncFromGoogleSheets() {
 function handleSignOut() {
   sheets.signOut();
   state.authenticated = false;
+  pendingDashboardReveal = false;
+  lastAuthTransitionAt = 0;
+  clearTimeout(revealCleanupTimer);
+  setAuthGateLoading(false);
   state.gastos = [];
   state.presupuestos = [];
   state.reglas = [];
@@ -342,16 +465,36 @@ function bindEvents() {
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => btn.closest('dialog')?.close());
   });
+
+  document.getElementById('appShell').addEventListener('animationend', (e) => {
+    if (e.target === e.currentTarget) {
+      e.currentTarget.classList.remove('app-shell-entering');
+    }
+  });
+  document.addEventListener('visibilitychange', handleViewportResume);
+  window.addEventListener('focus', handleViewportResume);
+  window.addEventListener('pageshow', handleViewportResume);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', handleViewportResume);
+  }
 }
 
 async function connectAndSync(prompt = 'consent') {
+  if (isAuthFlowInProgress) return;
+  isAuthFlowInProgress = true;
+  dismissMobileKeyboard();
   setBusy(true);
+  if (!state.authenticated) {
+    setAuthGateLoading(true, 'Conectando con Google...');
+  }
   try {
     await sheets.signIn({ prompt });
     await syncFromGoogleSheets();
   } catch (err) {
     showToast(sheets.sanitizeMessage(err?.message), true);
   } finally {
+    isAuthFlowInProgress = false;
+    if (!state.authenticated) setAuthGateLoading(false);
     setBusy(false);
   }
 }

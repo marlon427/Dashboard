@@ -50,7 +50,9 @@ export class GoogleSheetsClient {
     if (!this.isConfigured()) {
       throw new Error('Configura primero tu Client ID y el ID de tu Google Sheet.');
     }
-    await waitForGoogleIdentity();
+    if (!window.google?.accounts?.oauth2) {
+      await waitForGoogleIdentity();
+    }
 
     return new Promise((resolve, reject) => {
       this.tokenClient = window.google.accounts.oauth2.initTokenClient({

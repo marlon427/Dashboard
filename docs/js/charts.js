@@ -107,6 +107,24 @@ export function renderComparisonCharts({ series, presupuestos, totalBudget, line
   renderMonthlyBudgetBarChart({ series, totalBudget, onSelectMonth });
 }
 
+export function resizeActiveCharts() {
+  for (const chart of [
+    homeEvolutionChartInstance,
+    categoryChartInstance,
+    monthlyLineChartInstance,
+    monthlyBarChartInstance
+  ]) {
+    if (chart && chart.canvas && chart.canvas.isConnected) {
+      try {
+        chart.resize();
+        chart.update('none');
+      } catch {
+        // Ignorar si el canvas aún no está visible en el viewport
+      }
+    }
+  }
+}
+
 function renderMonthlyEvolutionIntoHomeChart(series, monthlyBudget, onSelectMonth) {
   const canvas = document.getElementById('homeEvolutionChart');
   if (!canvas) return;
