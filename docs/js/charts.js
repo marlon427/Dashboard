@@ -162,6 +162,7 @@ function renderMonthlyEvolutionIntoHomeChart(series, monthlyBudget, onSelectMont
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 220 },
       interaction: { mode: 'index', intersect: false },
       onClick: (evt, elements) => {
         if (!onSelectMonth || !elements.length) return;
@@ -259,6 +260,7 @@ function renderPaceIntoHomeChart(month, selectedMonths, gastosMes, totalBudget) 
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 220 },
       interaction: { mode: 'index', intersect: false },
       plugins: {
         tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${money(ctx.parsed.y)}` } }
@@ -304,6 +306,7 @@ function renderCategoryChart(gastosFiltrados, presupuestos) {
       indexAxis: 'y',
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 220 },
       plugins: {
         legend: { display: false },
         tooltip: { callbacks: { label: (ctx) => money(ctx.parsed.x) } }
@@ -366,6 +369,7 @@ function renderMonthlyLineChart({ series, presupuestos, lineMode, onSelectMonth 
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 220 },
       interaction: { mode: 'index', intersect: false },
       onClick: (evt, elements) => {
         if (!onSelectMonth || !elements.length) return;
@@ -406,6 +410,7 @@ function renderMonthlyBudgetBarChart({ series, totalBudget, onSelectMonth }) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 220 },
       interaction: { mode: 'index', intersect: false },
       onClick: (evt, elements) => {
         if (!onSelectMonth || !elements.length) return;

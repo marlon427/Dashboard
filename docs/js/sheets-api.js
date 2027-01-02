@@ -1,6 +1,40 @@
 import { GOOGLE_SCOPE, SHEETS } from './config.js';
 
 const BASE_URL = 'https://sheets.googleapis.com/v4/spreadsheets';
+const SHEET_CAPS_KEY = 'dashboard_sheet_caps_v1';
+
+function loadSheetCaps() {
+  try {
+    const raw = localStorage.getItem(SHEET_CAPS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.hasMetas === 'boolean' && typeof parsed?.hasSyncLog === 'boolean') {
+      return { hasMetas: parsed.hasMetas, hasSyncLog: parsed.hasSyncLog };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSheetCaps(caps) {
+  try {
+    localStorage.setItem(
+      SHEET_CAPS_KEY,
+      JSON.stringify({ hasMetas: Boolean(caps?.hasMetas), hasSyncLog: Boolean(caps?.hasSyncLog) })
+    );
+  } catch {
+    // Ignorar errores de cuota de almacenamiento
+  }
+}
+
+function clearSheetCaps() {
+  try {
+    localStorage.removeItem(SHEET_CAPS_KEY);
+  } catch {
+    // Ignorar
+  }
+}
 
 export class GoogleSheetsClient {
   constructor() {
@@ -10,17 +44,26 @@ export class GoogleSheetsClient {
     this.accessToken = null;
     this.tokenExpiresAt = 0;
     this.tokenClient = null;
+    this._pendingAuth = null;
     this.sheetIds = {};
   }
 
   configure({ clientId, spreadsheetId }) {
-    const changed = this.clientId !== clientId;
-    this.clientId = String(clientId || '').trim();
-    this.spreadsheetId = String(spreadsheetId || '').trim();
-    if (changed) {
+    const nextClientId = String(clientId || '').trim();
+    const nextSheetId = String(spreadsheetId || '').trim();
+    const clientChanged = this.clientId !== nextClientId;
+    const sheetChanged = Boolean(this.spreadsheetId && this.spreadsheetId !== nextSheetId);
+
+    this.clientId = nextClientId;
+    this.spreadsheetId = nextSheetId;
+    if (clientChanged) {
       this.tokenClient = null;
       this.accessToken = null;
       this.tokenExpiresAt = 0;
+    }
+    if (sheetChanged) {
+      this.sheetIds = {};
+      clearSheetCaps();
     }
   }
 
@@ -46,7 +89,36 @@ export class GoogleSheetsClient {
     return text.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [TOKEN]');
   }
 
-  async signIn({ prompt = 'consent' } = {}) {
+  ensureTokenClient() {
+    if (!this.tokenClient && window.google?.accounts?.oauth2 && this.clientId) {
+      this.tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: this.clientId,
+        scope: GOOGLE_SCOPE,
+        callback: (resp) => {
+          const pending = this._pendingAuth;
+          this._pendingAuth = null;
+          if (!pending) return;
+          if (resp.error) {
+            pending.reject(new Error(`Error de autenticación (${resp.error}). Vuelve a iniciar sesión.`));
+            return;
+          }
+          this.accessToken = resp.access_token;
+          this.tokenExpiresAt = Date.now() + Number(resp.expires_in || 3600) * 1000;
+          pending.resolve(this.accessToken);
+        },
+        error_callback: () => {
+          const pending = this._pendingAuth;
+          this._pendingAuth = null;
+          if (pending) {
+            pending.reject(new Error('No se completó el inicio de sesión con Google.'));
+          }
+        }
+      });
+    }
+    return this.tokenClient;
+  }
+
+  async signIn({ prompt = '' } = {}) {
     if (!this.isConfigured()) {
       throw new Error('Configura primero tu Client ID y el ID de tu Google Sheet.');
     }
@@ -54,25 +126,10 @@ export class GoogleSheetsClient {
       await waitForGoogleIdentity();
     }
 
+    const tokenClient = this.ensureTokenClient();
     return new Promise((resolve, reject) => {
-      this.tokenClient = window.google.accounts.oauth2.initTokenClient({
-        client_id: this.clientId,
-        scope: GOOGLE_SCOPE,
-        callback: (resp) => {
-          if (resp.error) {
-            reject(new Error(`Error de autenticación (${resp.error}). Vuelve a iniciar sesión.`));
-            return;
-          }
-          this.accessToken = resp.access_token;
-          this.tokenExpiresAt = Date.now() + Number(resp.expires_in || 3600) * 1000;
-          resolve(this.accessToken);
-        },
-        error_callback: () => {
-          reject(new Error('No se completó el inicio de sesión con Google.'));
-        }
-      });
-
-      this.tokenClient.requestAccessToken({ prompt });
+      this._pendingAuth = { resolve, reject };
+      tokenClient.requestAccessToken({ prompt });
     });
   }
 
@@ -150,13 +207,13 @@ export class GoogleSheetsClient {
         this.sheetIds[props.title] = props.sheetId;
       }
     }
+    saveSheetCaps({
+      hasMetas: this.sheetIds[SHEETS.METAS] !== undefined,
+      hasSyncLog: this.sheetIds[SHEETS.SYNC_LOG] !== undefined
+    });
   }
 
-  async loadAll() {
-    await this.loadMetadata();
-    const hasMetasSheet = this.sheetIds[SHEETS.METAS] !== undefined;
-    const hasSyncLogSheet = this.sheetIds[SHEETS.SYNC_LOG] !== undefined;
-
+  async _fetchBatchRanges(hasMetasSheet, hasSyncLogSheet) {
     const ranges = [
       `${SHEETS.GASTOS}!A2:L`,
       `${SHEETS.PRESUPUESTOS}!A2:E`,
@@ -176,7 +233,41 @@ export class GoogleSheetsClient {
 
     const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
     const data = await this.request(`/values:batchGet?${query}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`);
-    const vr = data.valueRanges || [];
+    return { vr: data.valueRanges || [], metasIdx, syncLogIdx };
+  }
+
+  async loadAll() {
+    const cachedCaps = loadSheetCaps();
+    let hasMetasSheet;
+    let hasSyncLogSheet;
+    let batchResult;
+
+    if (cachedCaps) {
+      hasMetasSheet = cachedCaps.hasMetas;
+      hasSyncLogSheet = cachedCaps.hasSyncLog;
+      // Refresca metadata en paralelo (sin bloquear el batchGet) para mantener sheetIds y banderas al día.
+      const metaPromise = this.loadMetadata().catch(() => null);
+      try {
+        batchResult = await this._fetchBatchRanges(hasMetasSheet, hasSyncLogSheet);
+      } catch {
+        // Si alguna hoja opcional cambió/fue eliminada, reintenta con metadata fresca.
+        clearSheetCaps();
+        await metaPromise;
+        if (Object.keys(this.sheetIds).length === 0) {
+          await this.loadMetadata();
+        }
+        hasMetasSheet = this.sheetIds[SHEETS.METAS] !== undefined;
+        hasSyncLogSheet = this.sheetIds[SHEETS.SYNC_LOG] !== undefined;
+        batchResult = await this._fetchBatchRanges(hasMetasSheet, hasSyncLogSheet);
+      }
+    } else {
+      await this.loadMetadata();
+      hasMetasSheet = this.sheetIds[SHEETS.METAS] !== undefined;
+      hasSyncLogSheet = this.sheetIds[SHEETS.SYNC_LOG] !== undefined;
+      batchResult = await this._fetchBatchRanges(hasMetasSheet, hasSyncLogSheet);
+    }
+
+    const { vr, metasIdx, syncLogIdx } = batchResult;
 
     const gastos = (vr[0]?.values || [])
       .map((row, idx) => parseGastoRow(row, idx + 2))

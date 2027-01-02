@@ -117,7 +117,7 @@ body {
 }
 
 .app-shell-entering {
-  animation: appShellReveal 0.22s ease-out;
+  animation: appShellReveal 0.12s ease-out;
 }
 
 /* Topbar */

@@ -83,6 +83,9 @@ document.addEventListener('DOMContentLoaded', () => {
   bindEvents();
   refreshAuthGate();
 });
+window.addEventListener('load', () => {
+  sheets.ensureTokenClient();
+});
 
 function dismissMobileKeyboard() {
   const active = document.activeElement;
@@ -137,7 +140,7 @@ function flushDashboardPaint({ animate = false, resetScroll = false } = {}) {
       revealCleanupTimer = setTimeout(() => {
         appShell.classList.remove('app-shell-entering');
         resizeActiveCharts();
-      }, 280);
+      }, 150);
     } else {
       appShell.style.transform = 'translateZ(0)';
       void appShell.offsetHeight;
@@ -234,7 +237,7 @@ async function syncFromGoogleSheets() {
         if (state.authenticated && document.visibilityState !== 'hidden' && window.scrollY < 40) {
           flushDashboardPaint({ animate: false, resetScroll: true });
         }
-      }, 350);
+      }, 220);
     }
 
     const timeStr = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -269,7 +272,7 @@ function handleSignOut() {
 }
 
 function bindEvents() {
-  document.getElementById('btnGateSignIn').addEventListener('click', () => connectAndSync('select_account'));
+  document.getElementById('btnGateSignIn').addEventListener('click', () => connectAndSync(''));
   document.getElementById('btnGateEditConfig').addEventListener('click', () => {
     document.getElementById('authQuickActions').classList.add('hidden');
     document.getElementById('gateConfigForm').classList.remove('hidden');
@@ -281,7 +284,7 @@ function bindEvents() {
       spreadsheetId: document.getElementById('gateSheetId').value
     });
     sheets.configure(saved);
-    await connectAndSync('consent');
+    await connectAndSync('');
   });
 
   document.querySelectorAll('.tab').forEach((btn) => {
@@ -297,8 +300,8 @@ function bindEvents() {
   });
 
   document.getElementById('btnGoBudgets').addEventListener('click', () => {
+    switchPlanSubtab('presupuestos', { skipRender: true });
     switchTab('planificacion');
-    switchPlanSubtab('presupuestos');
   });
   document.getElementById('btnGoTransactions').addEventListener('click', () => switchTab('movimientos'));
 
@@ -345,7 +348,7 @@ function bindEvents() {
     });
     sheets.configure(saved);
     document.getElementById('settingsModal').close();
-    await connectAndSync('consent');
+    await connectAndSync('select_account');
   });
 
   // Filtros de Movimientos
@@ -479,7 +482,7 @@ function bindEvents() {
   }
 }
 
-async function connectAndSync(prompt = 'consent') {
+async function connectAndSync(prompt = '') {
   if (isAuthFlowInProgress) return;
   isAuthFlowInProgress = true;
   dismissMobileKeyboard();
@@ -511,11 +514,17 @@ function switchTab(tabId) {
   });
   if (!state.authenticated) return;
   if (tabId === 'inicio') renderHomeSection();
-  if (tabId === 'movimientos') renderTransactions();
-  if (tabId === 'planificacion') renderPlanSection();
+  if (tabId === 'movimientos') {
+    populateCardFilterSelect();
+    renderTransactions();
+  }
+  if (tabId === 'planificacion') {
+    renderPlanSection();
+    if (state.activePlanSubtab === 'presupuestos') renderBudgetsTable();
+  }
 }
 
-function switchPlanSubtab(subtabId) {
+function switchPlanSubtab(subtabId, { skipRender = false } = {}) {
   state.activePlanSubtab = subtabId;
   document.querySelectorAll('[data-subtab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.subtab === subtabId);
@@ -523,9 +532,9 @@ function switchPlanSubtab(subtabId) {
   document.querySelectorAll('.subtab-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.id === `subtab-${subtabId}`);
   });
-  if (state.authenticated && subtabId === 'historico') {
-    renderHistorySubtab();
-  }
+  if (!state.authenticated || skipRender) return;
+  if (subtabId === 'presupuestos') renderBudgetsTable();
+  if (subtabId === 'historico') renderHistorySubtab();
 }
 
 function switchSettingsTab(tabId) {
@@ -647,19 +656,37 @@ function isAutoImported(g) {
   return /gmail/i.test(String(g.origen || ''));
 }
 
+function updateReviewBadge(monthExpenses = getMonthExpenses()) {
+  const reviewCount = monthExpenses.filter(isNeedsReview).length;
+  const dupCount = monthExpenses.filter((g) => state.duplicateIds.has(g.id)).length;
+  const totalAttention = reviewCount + dupCount;
+
+  const badgeEl = document.getElementById('reviewBadge');
+  badgeEl.textContent = String(totalAttention);
+  badgeEl.classList.toggle('hidden', totalAttention === 0);
+  return { reviewCount, dupCount };
+}
+
 function renderAll() {
   if (!state.authenticated) return;
   ensureSelectedMonth();
   populateCategorySelect(document.getElementById('filterCategory'), true);
-  populateCategorySelect(document.getElementById('expCategoria'), false);
-  populateCategorySelect(document.getElementById('ruleCategory'), false);
-  populateCardFilterSelect();
+  updateReviewBadge();
 
-  renderHomeSection();
-  renderTransactions();
-  renderPlanSection();
-  renderBudgetsTable();
-  renderRulesTable();
+  if (state.activeTab === 'inicio') {
+    renderHomeSection();
+  } else if (state.activeTab === 'movimientos') {
+    populateCardFilterSelect();
+    renderTransactions();
+  } else if (state.activeTab === 'planificacion') {
+    renderPlanSection();
+    if (state.activePlanSubtab === 'presupuestos') renderBudgetsTable();
+  }
+
+  if (document.getElementById('settingsModal')?.open) {
+    renderRulesTable();
+    renderSyncLogList();
+  }
 }
 
 function renderAutoSyncStatus() {
@@ -860,13 +887,7 @@ function renderHomeSection() {
   }
 
   // Alertas consolidadas y badge de revisión
-  const reviewCount = monthExpenses.filter(isNeedsReview).length;
-  const dupCount = monthExpenses.filter((g) => state.duplicateIds.has(g.id)).length;
-  const totalAttention = reviewCount + dupCount;
-
-  const badgeEl = document.getElementById('reviewBadge');
-  badgeEl.textContent = String(totalAttention);
-  badgeEl.classList.toggle('hidden', totalAttention === 0);
+  const { reviewCount, dupCount } = updateReviewBadge(monthExpenses);
 
   const alerts = [];
   const overCats = budgetRows.filter((r) => r.limit > 0 && r.pct >= 100);
@@ -1204,7 +1225,6 @@ function renderPlanSection() {
   }
 
   renderSimulatorSection(diagnosis, simulation);
-  renderGoalsSection(diagnosis, simulation);
   if (state.activeTab === 'planificacion' && state.activePlanSubtab === 'historico') {
     renderHistorySubtab();
   }
