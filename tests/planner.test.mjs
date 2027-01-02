@@ -225,4 +225,11 @@ test('categoryStats expone topMerchants y fugas, y metas personales no alteran m
   assert.equal(pGoal.isPersonal, true);
   assert.equal(pGoal.progressPct, 25);
   assert.equal(pGoal.unit, 'libros');
+
+  // Filtro de mes específico (2026-03 incluye la devolución de -$30 en Lujo)
+  const diagSingle = buildFinancialDiagnosis(data, { targetMonth: '2026-03', rule: { basico: 50, lujo: 20, ahorro: 30 } });
+  assert.equal(diagSingle.monthCount, 1);
+  assert.deepEqual(diagSingle.months, ['2026-03']);
+  assert.equal(diagSingle.avgBasico, 100);
+  assert.equal(diagSingle.avgLujo, 80);
 });

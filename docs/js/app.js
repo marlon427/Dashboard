@@ -1,6 +1,6 @@
-import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-4';
-import { GoogleSheetsClient } from './sheets-api.js?v=20270102-4';
-import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-4';
+import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-5';
+import { GoogleSheetsClient } from './sheets-api.js?v=20270102-5';
+import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-5';
 import {
   RULE_PRESETS,
   DEFAULT_RULE,
@@ -13,7 +13,7 @@ import {
   signedSpendAmount,
   parsePersonalGoalMeta,
   formatPersonalGoalNotes
-} from './planner.js?v=20270102-4';
+} from './planner.js?v=20270102-5';
 
 const PLANNER_PREFS_KEY = 'dashboard_planner_prefs_v1';
 const RANGE_OPTIONS = new Set(['LAST_3', 'LAST_6', 'ALL_MONTHS']);
@@ -613,6 +613,39 @@ function ensureSelectedMonth() {
     </optgroup>
   `;
   select.innerHTML = rangeHtml + monthsHtml;
+  populatePlanWindowSelect(months);
+}
+
+function populatePlanWindowSelect(months = getAvailableMonths()) {
+  const planSelect = document.getElementById('planWindowSelect');
+  if (!planSelect) return;
+
+  const validValues = new Set(['3', '6', 'ALL', '3_INC', ...months.map((m) => `MONTH:${m}`)]);
+  if (!validValues.has(state.planner.monthsWindow)) {
+    state.planner.monthsWindow = '3';
+  }
+
+  const cur = state.planner.monthsWindow;
+  const rangesHtml = `
+    <optgroup label="Rangos acumulados">
+      <option value="3" ${cur === '3' ? 'selected' : ''}>Últimos 3 meses cerrados</option>
+      <option value="6" ${cur === '6' ? 'selected' : ''}>Últimos 6 meses cerrados</option>
+      <option value="ALL" ${cur === 'ALL' ? 'selected' : ''}>Todo el historial cerrado</option>
+      <option value="3_INC" ${cur === '3_INC' ? 'selected' : ''}>Últimos 3 meses (incl. actual)</option>
+    </optgroup>
+  `;
+  const monthsHtml = `
+    <optgroup label="Mes específico">
+      ${months
+        .map((m) => {
+          const val = `MONTH:${m}`;
+          return `<option value="${escapeHtml(val)}" ${cur === val ? 'selected' : ''}>${escapeHtml(formatMonthLabel(m))}</option>`;
+        })
+        .join('')}
+    </optgroup>
+  `;
+  planSelect.innerHTML = rangesHtml + monthsHtml;
+  planSelect.value = cur;
 }
 
 function getMonthExpenses() {
@@ -1134,11 +1167,13 @@ function renderTransactions() {
 
 function getCurrentPlanData() {
   const rawWindow = String(state.planner.monthsWindow || '3');
-  const includeCurrentMonth = rawWindow.endsWith('_INC');
-  const monthsWindow = includeCurrentMonth ? rawWindow.replace('_INC', '') : rawWindow;
+  const isSpecificMonth = rawWindow.startsWith('MONTH:');
+  const targetMonth = isSpecificMonth ? rawWindow.slice(6) : '';
+  const includeCurrentMonth = !isSpecificMonth && rawWindow.endsWith('_INC');
+  const monthsWindow = isSpecificMonth ? '1' : includeCurrentMonth ? rawWindow.replace('_INC', '') : rawWindow;
   const diagnosis = buildFinancialDiagnosis(
     { gastos: state.gastos, presupuestos: state.presupuestos, balances: state.balances },
-    { monthsWindow, rule: state.planner.rule, includeCurrentMonth }
+    { monthsWindow, rule: state.planner.rule, includeCurrentMonth, targetMonth }
   );
   const simulation = simulateSavingsPlan(diagnosis, state.planner.cuts, state.metas);
   return { diagnosis, simulation };

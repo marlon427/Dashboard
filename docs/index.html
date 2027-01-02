@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://accounts.google.com" crossorigin />
   <link rel="preconnect" href="https://sheets.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="css/styles.css?v=20270102-4" />
+  <link rel="stylesheet" href="css/styles.css?v=20270102-5" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="js/app.js?v=20270102-4"></script>
+  <script type="module" src="js/app.js?v=20270102-5"></script>
 </head>
 <body>
   <section id="authGate" class="auth-gate">
@@ -299,30 +299,29 @@
             </article>
           </div>
 
-          <article class="card" style="margin-bottom:1rem">
-            <div class="card-header wrap">
-              <div>
-                <h2>¿Dónde se está yendo tu dinero?</h2>
-                <p class="muted small">Ordenado por fuga vs presupuesto y mayor impacto mensual · clic para ver los gastos</p>
+          <div class="dashboard-grid">
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Gastos hormiga y patrón Q1 / Q2</h2>
+                  <p class="muted small">Compras pequeñas repetitivas y distribución semanal</p>
+                </div>
               </div>
-            </div>
-            <div id="planLeaksList" class="leak-list"></div>
-          </article>
+              <div id="planTimingBox" class="timing-pills"></div>
+              <div id="planAntList" class="compact-list"></div>
+            </article>
 
-          <article class="card" style="margin-bottom:1rem">
-            <div class="card-header wrap">
-              <div>
-                <h2>Simulador de recortes</h2>
-                <p class="muted small">Ajusta porcentajes por categoría para ver cuánto ahorras y aplicarlo directo a tus límites</p>
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Suscripciones y categorías excedidas</h2>
+                  <p class="muted small">Cargos recurrentes y excesos repetidos</p>
+                </div>
               </div>
-              <div class="action-buttons">
-                <button id="btnResetSim" class="btn btn-ghost btn-sm">Reiniciar</button>
-                <button id="btnApplyPlanBudgets" class="btn btn-primary btn-sm">Aplicar recortes a Presupuestos</button>
-              </div>
-            </div>
-            <div id="planSimulatorList" class="sim-list"></div>
-            <div id="planSimulatorSummary" class="sim-summary"></div>
-          </article>
+              <div id="planChronicList" class="compact-list" style="margin-bottom:0.85rem"></div>
+              <div id="planRecurringList" class="compact-list"></div>
+            </article>
+          </div>
 
           <article id="budgetsCard" class="card" style="margin-bottom:1rem">
             <div class="card-header wrap">
@@ -356,29 +355,30 @@
             <div id="planInsightsList" class="insight-list"></div>
           </article>
 
-          <div class="dashboard-grid">
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Gastos hormiga y patrón Q1 / Q2</h2>
-                  <p class="muted small">Compras pequeñas repetitivas y distribución semanal</p>
-                </div>
+          <article class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap">
+              <div>
+                <h2>Simulador de recortes</h2>
+                <p class="muted small">Ajusta porcentajes por categoría para ver cuánto ahorras y aplicarlo directo a tus límites</p>
               </div>
-              <div id="planTimingBox" class="timing-pills"></div>
-              <div id="planAntList" class="compact-list"></div>
-            </article>
+              <div class="action-buttons">
+                <button id="btnResetSim" class="btn btn-ghost btn-sm">Reiniciar</button>
+                <button id="btnApplyPlanBudgets" class="btn btn-primary btn-sm">Aplicar recortes a Presupuestos</button>
+              </div>
+            </div>
+            <div id="planSimulatorList" class="sim-list"></div>
+            <div id="planSimulatorSummary" class="sim-summary"></div>
+          </article>
 
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Suscripciones y categorías excedidas</h2>
-                  <p class="muted small">Cargos recurrentes y excesos repetidos</p>
-                </div>
+          <article class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2>¿Dónde se está yendo tu dinero?</h2>
+                <p class="muted small">Ordenado por fuga vs presupuesto y mayor impacto mensual · clic para ver los gastos</p>
               </div>
-              <div id="planChronicList" class="compact-list" style="margin-bottom:0.85rem"></div>
-              <div id="planRecurringList" class="compact-list"></div>
-            </article>
-          </div>
+            </div>
+            <div id="planLeaksList" class="leak-list"></div>
+          </article>
         </div>
 
         <!-- SUBTAB C2: METAS PERSONALES Y DE AHORRO -->

@@ -134,7 +134,7 @@ export function detectPotentialDuplicates(gastos = []) {
 
 export function buildFinancialDiagnosis(
   { gastos = [], presupuestos = [], balances = [] } = {},
-  { monthsWindow = '3', rule = DEFAULT_RULE, antMaxAmount = 15, includeCurrentMonth = false, referenceDate = new Date() } = {}
+  { monthsWindow = '3', rule = DEFAULT_RULE, antMaxAmount = 15, includeCurrentMonth = false, referenceDate = new Date(), targetMonth = '' } = {}
 ) {
   const normRule = normalizeRule(rule);
   const safeGastos = Array.isArray(gastos) ? gastos : [];
@@ -149,12 +149,15 @@ export function buildFinancialDiagnosis(
     .sort()
     .reverse();
 
+  const specificMonth = /^\d{4}-\d{2}$/.test(String(targetMonth || '')) ? String(targetMonth) : '';
   const closedMonths = allMonths.filter((m) => m < currentYm);
-  const excludedCurrentMonth = !includeCurrentMonth && allMonths.includes(currentYm) && closedMonths.length > 0;
+  const excludedCurrentMonth = !specificMonth && !includeCurrentMonth && allMonths.includes(currentYm) && closedMonths.length > 0;
   const candidateMonths = excludedCurrentMonth ? closedMonths : allMonths;
 
   let selectedMonths = candidateMonths;
-  if (monthsWindow !== 'ALL') {
+  if (specificMonth) {
+    selectedMonths = [specificMonth];
+  } else if (monthsWindow !== 'ALL') {
     const n = Math.max(1, parseInt(monthsWindow, 10) || 3);
     selectedMonths = candidateMonths.slice(0, n);
   }
