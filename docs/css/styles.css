@@ -760,7 +760,7 @@ body {
   background: var(--surface-alt);
 }
 
-.insight-item strong { display: block; font-size: 0.9rem; margin-bottom: 0.15rem; }
+.insight-item > strong { display: block; font-size: 0.9rem; margin-bottom: 0.2rem; }
 .insight-item p { margin: 0; font-size: 0.84rem; color: var(--muted); }
 .insight-item.sev-ok { background: var(--green-soft); border-color: #86efac; }
 .insight-item.sev-ok strong, .insight-item.sev-ok p { color: #166534; }

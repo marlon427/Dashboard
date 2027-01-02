@@ -1,6 +1,6 @@
-import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-6';
-import { GoogleSheetsClient } from './sheets-api.js?v=20270102-6';
-import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-6';
+import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-7';
+import { GoogleSheetsClient } from './sheets-api.js?v=20270102-7';
+import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-7';
 import {
   RULE_PRESETS,
   DEFAULT_RULE,
@@ -15,7 +15,7 @@ import {
   formatPersonalGoalNotes,
   parseGoalMetaFlags,
   formatFinancialGoalNotes
-} from './planner.js?v=20270102-6';
+} from './planner.js?v=20270102-7';
 
 const PLANNER_PREFS_KEY = 'dashboard_planner_prefs_v1';
 const RANGE_OPTIONS = new Set(['LAST_3', 'LAST_6', 'ALL_MONTHS']);
@@ -1559,8 +1559,8 @@ function renderSavingsAllocationBox(diagnosis, alloc) {
       const keeps3M = alloc.neededToKeepEmergency3M <= 0;
       const sevClass = keeps3M ? 'sev-ok' : alloc.afterGoalsSavings < 0 ? 'sev-danger' : 'sev-warning';
       const detail = keeps3M
-        ? `Si ejecutas tus metas de compra (${money(alloc.committedTarget)} en total), todavía te quedarían <strong>${money(alloc.afterGoalsSavings)}</strong> (~${alloc.afterGoalsCoveredMonths} meses de emergencia), arriba de tu colchón de 3 meses.`
-        : `Si pagaras hoy tus metas (${money(alloc.committedTarget)} en total) desde tu ahorro actual, te quedarían <strong>${money(alloc.afterGoalsSavings)}</strong> (~${alloc.afterGoalsCoveredMonths} meses). Te faltan <strong>${money(alloc.neededToKeepEmergency3M)}</strong> de ahorro extra para cumplirlas sin bajar de 3 meses de emergencia.`;
+        ? `Si pagaras hoy tus metas (${money(alloc.committedTarget)} en total) desde tu ahorro, todavía te quedarían <strong>${money(alloc.afterGoalsSavings)}</strong> (~${alloc.afterGoalsCoveredMonths} meses de respaldo de emergencia), arriba de tu colchón de 3 meses.`
+        : `Si pagaras hoy tus metas (${money(alloc.committedTarget)} en total) desde tu ahorro actual, te quedarían <strong>${money(alloc.afterGoalsSavings)}</strong> (~${alloc.afterGoalsCoveredMonths} meses de respaldo de emergencia). Para no bajar de 3 meses de emergencia necesitas <strong>${money(alloc.neededToKeepEmergency3M)}</strong> adicionales.`;
       impactEl.className = `insight-item ${sevClass}`;
       impactEl.innerHTML = `
         <strong>Compromiso futuro en metas: ${money(alloc.committedTarget)} (faltan ${money(alloc.remainingToCommit)} por apartar)</strong>

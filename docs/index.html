@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://accounts.google.com" crossorigin />
   <link rel="preconnect" href="https://sheets.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="css/styles.css?v=20270102-6" />
+  <link rel="stylesheet" href="css/styles.css?v=20270102-7" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="js/app.js?v=20270102-6"></script>
+  <script type="module" src="js/app.js?v=20270102-7"></script>
 </head>
 <body>
   <section id="authGate" class="auth-gate">
@@ -233,7 +233,8 @@
       <section id="tab-planificacion" class="tab-panel">
         <div class="subtabs" role="tablist">
           <button type="button" class="subtab active" data-subtab="diagnostico">Control y Presupuesto</button>
-          <button type="button" class="subtab" data-subtab="metas">Metas</button>
+          <button type="button" class="subtab" data-subtab="metas-financieras">Metas financieras</button>
+          <button type="button" class="subtab" data-subtab="metas-personales">Metas personales</button>
           <button type="button" class="subtab" data-subtab="historico">Comparativa Histórica</button>
         </div>
 
@@ -381,22 +382,23 @@
           </article>
         </div>
 
-        <!-- SUBTAB C2: METAS PERSONALES Y DE AHORRO -->
-        <div id="subtab-metas" class="subtab-panel">
+        <!-- SUBTAB C2: METAS FINANCIERAS -->
+        <div id="subtab-metas-financieras" class="subtab-panel">
           <article class="card" style="margin-bottom:1rem">
             <div class="card-header wrap">
               <div>
-                <h2>Metas personales</h2>
-                <p class="muted small">Hábitos, salud, estudio, proyectos y organización personal (sin dinero)</p>
+                <h2>Metas de ahorro ($)</h2>
+                <p class="muted small">Progreso, aporte mensual y fecha estimada según tu ritmo actual vs plan simulado</p>
               </div>
               <div class="action-buttons">
-                <button id="btnAddPersonalGoal" class="btn btn-primary btn-sm">+ Nueva meta personal</button>
+                <button id="btnInitMetasSheet" class="btn btn-secondary btn-sm hidden">Crear hoja "Metas"</button>
+                <button id="btnAddGoal" class="btn btn-primary btn-sm">+ Nueva meta de ahorro</button>
               </div>
             </div>
-            <div id="personalGoalsContainer" class="goal-grid"></div>
+            <div id="planGoalsContainer" class="goal-grid"></div>
           </article>
 
-          <article class="card" style="margin-bottom:1rem">
+          <article class="card">
             <div class="card-header wrap">
               <div>
                 <h2>Distribución de tu ahorro y Fondo de emergencia</h2>
@@ -409,19 +411,21 @@
             <div id="emergencySummaryBox" class="timing-pills" style="margin-bottom:0.65rem"></div>
             <div id="savingsImpactBanner" class="hidden"></div>
           </article>
+        </div>
 
+        <!-- SUBTAB C3: METAS PERSONALES -->
+        <div id="subtab-metas-personales" class="subtab-panel">
           <article class="card">
             <div class="card-header wrap">
               <div>
-                <h2>Metas de ahorro ($)</h2>
-                <p class="muted small">Progreso y fecha estimada según tu ritmo actual vs plan simulado</p>
+                <h2>Metas personales</h2>
+                <p class="muted small">Hábitos, salud, estudio, proyectos y organización personal (sin dinero)</p>
               </div>
               <div class="action-buttons">
-                <button id="btnInitMetasSheet" class="btn btn-secondary btn-sm hidden">Crear hoja "Metas"</button>
-                <button id="btnAddGoal" class="btn btn-primary btn-sm">+ Nueva meta de ahorro</button>
+                <button id="btnAddPersonalGoal" class="btn btn-primary btn-sm">+ Nueva meta personal</button>
               </div>
             </div>
-            <div id="planGoalsContainer" class="goal-grid"></div>
+            <div id="personalGoalsContainer" class="goal-grid"></div>
           </article>
         </div>
 
