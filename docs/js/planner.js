@@ -107,7 +107,7 @@ export function detectPotentialDuplicates(gastos = []) {
 
 export function buildFinancialDiagnosis(
   { gastos = [], presupuestos = [], balances = [] } = {},
-  { monthsWindow = '3', rule = DEFAULT_RULE, antMaxAmount = 15 } = {}
+  { monthsWindow = '3', rule = DEFAULT_RULE, antMaxAmount = 15, includeCurrentMonth = false, referenceDate = new Date() } = {}
 ) {
   const normRule = normalizeRule(rule);
   const safeGastos = Array.isArray(gastos) ? gastos : [];
@@ -115,14 +115,21 @@ export function buildFinancialDiagnosis(
   const safeBalances = Array.isArray(balances) ? balances : [];
   const threshold = Math.max(1, safeNum(antMaxAmount) || 15);
 
+  const refDate = referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime()) ? referenceDate : new Date();
+  const currentYm = `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(2, '0')}`;
+
   const allMonths = [...new Set(safeGastos.map((g) => g?.mes).filter((m) => /^\d{4}-\d{2}$/.test(String(m || ''))))]
     .sort()
     .reverse();
 
-  let selectedMonths = allMonths;
+  const closedMonths = allMonths.filter((m) => m < currentYm);
+  const excludedCurrentMonth = !includeCurrentMonth && allMonths.includes(currentYm) && closedMonths.length > 0;
+  const candidateMonths = excludedCurrentMonth ? closedMonths : allMonths;
+
+  let selectedMonths = candidateMonths;
   if (monthsWindow !== 'ALL') {
     const n = Math.max(1, parseInt(monthsWindow, 10) || 3);
-    selectedMonths = allMonths.slice(0, n);
+    selectedMonths = candidateMonths.slice(0, n);
   }
   const selectedSet = new Set(selectedMonths);
   const monthCount = Math.max(1, selectedMonths.length);
@@ -156,9 +163,14 @@ export function buildFinancialDiagnosis(
   }
 
   const avgIncome = fromCents(avgIncomeCents);
-  const latestBalance = [...safeBalances].filter(Boolean).sort((a, b) => String(b.mes).localeCompare(String(a.mes)))[0] || null;
-  const currentLiquidity = round2(Math.max(0, safeNum(latestBalance?.liquidez)));
-  const currentAccumulatedSavings = round2(Math.max(0, safeNum(latestBalance?.ahorroAcumulado)));
+  const sortedBalances = [...safeBalances].filter(Boolean).sort((a, b) => String(b.mes).localeCompare(String(a.mes)));
+  const latestBalance = sortedBalances[0] || null;
+  const latestSavingsBalance = sortedBalances.find((b) => safeNum(b.ahorroAcumulado) > 0) || latestBalance;
+  const latestLiquidityBalance = sortedBalances.find((b) => safeNum(b.liquidez) > 0) || latestBalance;
+  const currentLiquidity = round2(Math.max(0, safeNum(latestLiquidityBalance?.liquidez)));
+  const currentAccumulatedSavings = round2(Math.max(0, safeNum(latestSavingsBalance?.ahorroAcumulado)));
+  const savingsReferenceMonth = latestSavingsBalance?.mes || '';
+  const incomeMonthsCount = balancesWithIncome.length;
 
   const budgetMap = new Map(safePresupuestos.filter((p) => p?.categoria).map((p) => [p.categoria, p]));
 
@@ -401,6 +413,10 @@ export function buildFinancialDiagnosis(
   return {
     months: selectedMonths,
     monthCount,
+    currentYm,
+    excludedCurrentMonth,
+    incomeMonthsCount,
+    savingsReferenceMonth,
     rule: normRule,
     avgIncome,
     incomeSource,

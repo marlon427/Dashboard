@@ -459,6 +459,17 @@ function bindEvents() {
   document.getElementById('goalForm').addEventListener('submit', handleSaveGoal);
   document.getElementById('btnDeleteGoal').addEventListener('click', handleDeleteGoal);
 
+  const planAccCard = document.getElementById('planKpiAccumulatedCard');
+  if (planAccCard) {
+    planAccCard.addEventListener('click', () => openBalanceModal(false));
+    planAccCard.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openBalanceModal(false);
+      }
+    });
+  }
+
   document.getElementById('btnOpenAiExport').addEventListener('click', openAiExportModal);
   document.querySelectorAll('input[name="aiExportMode"]').forEach((radio) => {
     radio.addEventListener('change', refreshAiExportPreview);
@@ -728,13 +739,25 @@ function renderSyncLogList() {
     .join('');
 }
 
+function getCurrentYearMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getLatestRecordedSavingsBalance() {
+  const sorted = [...state.balances].sort((a, b) => String(b.mes).localeCompare(String(a.mes)));
+  return sorted.find((b) => Number(b.ahorroAcumulado) > 0) || sorted[0] || null;
+}
+
 function renderHomeSection() {
   const selectedMonths = getSelectedMonthsList();
   const monthCount = Math.max(1, selectedMonths.length);
+  const isCurrentMonthSelected = monthCount === 1 && selectedMonths[0] === getCurrentYearMonth();
   const monthExpenses = getMonthExpenses();
   const periodExpenses = getPeriodExpenses();
   const balance = getPeriodBalanceSummary();
   const latestBal = getCurrentBalance();
+  const savingsRefBal = latestBal.ahorroAcumulado > 0 ? latestBal : getLatestRecordedSavingsBalance();
 
   const spendOnlyPeriod = periodExpenses.filter((g) => g.tipo !== 'Ahorro');
   const spendOnlyMonth = monthExpenses.filter((g) => g.tipo !== 'Ahorro');
@@ -753,6 +776,7 @@ function renderHomeSection() {
 
   const totalIngresos = balance.ingresosQ1 + balance.ingresosQ2;
   const estimatedSavings = totalIngresos - monthTotalSpent;
+  const plannedByBudget = totalIngresos - fullPeriodBudget;
   const basicoPct = totalSpent > 0 ? Math.round((basicoSpent / totalSpent) * 100) : 0;
   const lujoPct = totalSpent > 0 ? Math.round((lujoSpent / totalSpent) * 100) : 0;
 
@@ -768,17 +792,53 @@ function renderHomeSection() {
   remEl.textContent = money(remaining);
   remEl.className = `kpi-value ${remaining < 0 ? 'danger' : 'ok'}`;
   const daysLeft = monthCount === 1 ? computeRemainingDaysInMonth(selectedMonths[0]) : 0;
-  const dailySafe = remaining > 0 && daysLeft > 0 ? ` · ~${money(remaining / daysLeft)}/día` : '';
+  const dailySafe = remaining > 0 && daysLeft > 0 ? `~${money(remaining / daysLeft)}/día` : '';
+  const reserveInfo =
+    latestBal.liquidez > 0
+      ? `Liquidez: ${money(latestBal.liquidez)}`
+      : savingsRefBal?.ahorroAcumulado > 0
+        ? `Ahorro acum.: ${money(savingsRefBal.ahorroAcumulado)}`
+        : `Presupuesto: ${money(effectiveBudget)}`;
   document.getElementById('kpiRemainingSub').textContent =
     remaining < 0
       ? `Excedido por ${money(Math.abs(remaining))}`
-      : `Liquidez: ${money(latestBal.liquidez)}${dailySafe}`;
+      : dailySafe
+        ? `${reserveInfo} · ${dailySafe}`
+        : reserveInfo;
 
+  const savLabelEl = document.getElementById('kpiSavingsLabel');
   const savEl = document.getElementById('kpiSavings');
-  savEl.textContent = totalIngresos > 0 ? money(estimatedSavings) : 'Sin ingresos';
-  savEl.className = `kpi-value ${totalIngresos > 0 && estimatedSavings < balance.metaAhorro ? 'danger' : 'ok'}`;
-  document.getElementById('kpiSavingsSub').textContent =
-    totalIngresos > 0 ? `Meta: ${money(balance.metaAhorro)} · ${Math.round((estimatedSavings / totalIngresos) * 100)}%` : 'Configura ingresos en Balance';
+  const savSubEl = document.getElementById('kpiSavingsSub');
+  if (isCurrentMonthSelected) {
+    const goalTarget = balance.metaAhorro > 0 ? balance.metaAhorro : Math.max(0, plannedByBudget);
+    if (totalIngresos <= 0) {
+      savLabelEl.textContent = balance.metaAhorro > 0 ? 'Meta de ahorro' : 'Ahorro del mes';
+      savEl.textContent = balance.metaAhorro > 0 ? money(balance.metaAhorro) : 'Sin ingresos';
+      savEl.className = 'kpi-value ok';
+      savSubEl.textContent = 'Configura ingresos en Balance';
+    } else if (estimatedSavings < goalTarget) {
+      savLabelEl.textContent = 'Ahorro en riesgo';
+      savEl.textContent = money(estimatedSavings);
+      savEl.className = 'kpi-value danger';
+      savSubEl.textContent = `Meta: ${money(goalTarget)} · Faltan ${money(goalTarget - estimatedSavings)}`;
+    } else {
+      savLabelEl.textContent = balance.metaAhorro > 0 ? 'Meta de ahorro' : 'Ahorro planeado';
+      savEl.textContent = money(goalTarget);
+      savEl.className = `kpi-value ${fullPeriodBudget > 0 && plannedByBudget < goalTarget ? 'danger' : 'ok'}`;
+      savSubEl.textContent =
+        fullPeriodBudget > 0
+          ? `S/presupuesto: ${money(plannedByBudget)} · Sin gastar: ${money(estimatedSavings)}`
+          : `Sin gastar aún: ${money(estimatedSavings)} · Meta ${Math.round((goalTarget / totalIngresos) * 100)}%`;
+    }
+  } else {
+    savLabelEl.textContent = 'Ahorro del período';
+    savEl.textContent = totalIngresos > 0 ? money(estimatedSavings) : 'Sin ingresos';
+    savEl.className = `kpi-value ${totalIngresos > 0 && estimatedSavings < balance.metaAhorro ? 'danger' : 'ok'}`;
+    savSubEl.textContent =
+      totalIngresos > 0
+        ? `Meta: ${money(balance.metaAhorro)} · ${Math.round((estimatedSavings / totalIngresos) * 100)}%`
+        : 'Configura ingresos en Balance';
+  }
 
   const pctEl = document.getElementById('kpiBudgetPct');
   pctEl.textContent = effectiveBudget > 0 ? `${budgetPct}%` : '—';
@@ -1087,9 +1147,12 @@ function renderTransactions() {
 }
 
 function getCurrentPlanData() {
+  const rawWindow = String(state.planner.monthsWindow || '3');
+  const includeCurrentMonth = rawWindow.endsWith('_INC');
+  const monthsWindow = includeCurrentMonth ? rawWindow.replace('_INC', '') : rawWindow;
   const diagnosis = buildFinancialDiagnosis(
     { gastos: state.gastos, presupuestos: state.presupuestos, balances: state.balances },
-    { monthsWindow: state.planner.monthsWindow, rule: state.planner.rule }
+    { monthsWindow, rule: state.planner.rule, includeCurrentMonth }
   );
   const simulation = simulateSavingsPlan(diagnosis, state.planner.cuts, state.metas);
   return { diagnosis, simulation };
@@ -1099,6 +1162,40 @@ function renderPlanSection() {
   if (!state.authenticated) return;
   const { diagnosis, simulation } = getCurrentPlanData();
   const r = diagnosis.rule;
+
+  const contextEl = document.getElementById('planContextLine');
+  if (contextEl) {
+    const orderedMonths = [...diagnosis.months].sort();
+    const rangeLabel =
+      orderedMonths.length === 0
+        ? 'Sin meses con movimientos aún'
+        : orderedMonths.length === 1
+          ? shortMonthLabel(orderedMonths[0])
+          : `${shortMonthLabel(orderedMonths[0])} – ${shortMonthLabel(orderedMonths[orderedMonths.length - 1])}`;
+    const exclNote = diagnosis.excludedCurrentMonth ? ` · ${shortMonthLabel(diagnosis.currentYm)} en curso excluido` : '';
+    const incomeNote =
+      diagnosis.avgIncome > 0
+        ? ` · Ingreso base: ${money(diagnosis.avgIncome)}/mes${
+            diagnosis.incomeSource === 'latest_fallback'
+              ? ' (último Balance)'
+              : diagnosis.incomeMonthsCount < diagnosis.monthCount
+                ? ` (${diagnosis.incomeMonthsCount}/${diagnosis.monthCount}m con Balance)`
+                : ''
+          }`
+        : ' · Sin ingresos en Balance';
+    contextEl.textContent = `Analizando: ${rangeLabel} (${diagnosis.monthCount}m${exclNote})${incomeNote}`;
+  }
+
+  const accEl = document.getElementById('planKpiAccumulated');
+  const accSubEl = document.getElementById('planKpiAccumulatedSub');
+  if (accEl && accSubEl) {
+    accEl.textContent = money(diagnosis.currentAccumulatedSavings);
+    accEl.className = `kpi-value ${diagnosis.currentAccumulatedSavings > 0 ? 'ok' : ''}`;
+    const parts = [];
+    if (diagnosis.savingsReferenceMonth) parts.push(`Balance ${shortMonthLabel(diagnosis.savingsReferenceMonth)}`);
+    if (diagnosis.currentLiquidity > 0) parts.push(`Liquidez: ${money(diagnosis.currentLiquidity)}`);
+    accSubEl.textContent = parts.length > 0 ? parts.join(' · ') : 'Clic para registrar en Balance';
+  }
 
   document.getElementById('ruleBasicoInput').value = r.basico;
   document.getElementById('ruleLujoInput').value = r.lujo;
@@ -1137,6 +1234,7 @@ function renderPlanSection() {
     `6 meses: ${money(diagnosis.emergencyFund.months6)} · Cobertura: ~${diagnosis.emergencyFund.coveredMonths}m`;
 
   document.getElementById('emergencySummaryBox').innerHTML = `
+    <div class="timing-pill"><strong>Ahorro acumulado:</strong> ${money(diagnosis.currentAccumulatedSavings)}</div>
     <div class="timing-pill"><strong>Básico promedio:</strong> ${money(diagnosis.emergencyFund.monthlyBasic)}/mes</div>
     <div class="timing-pill"><strong>Meta 3 meses:</strong> ${money(diagnosis.emergencyFund.months3)}</div>
     <div class="timing-pill"><strong>Meta 6 meses:</strong> ${money(diagnosis.emergencyFund.months6)}</div>
@@ -1510,12 +1608,13 @@ function openBalanceModal(focusIncome = false) {
   const totalIngresos = bal.ingresosQ1 + bal.ingresosQ2;
   const flujoMes = totalIngresos - gastosMes;
 
+  const prevSavingsBal = !bal.rowIndex ? getLatestRecordedSavingsBalance() : null;
   document.getElementById('balanceMonthLabel').textContent = formatMonthLabel(targetMonth);
   document.getElementById('balIngresosQ1').value = bal.ingresosQ1;
   document.getElementById('balIngresosQ2').value = bal.ingresosQ2;
-  document.getElementById('balMetaAhorro').value = bal.metaAhorro;
-  document.getElementById('balAhorroAcum').value = bal.ahorroAcumulado;
-  document.getElementById('balLiquidez').value = bal.liquidez;
+  document.getElementById('balMetaAhorro').value = bal.metaAhorro || prevSavingsBal?.metaAhorro || 0;
+  document.getElementById('balAhorroAcum').value = bal.ahorroAcumulado || prevSavingsBal?.ahorroAcumulado || 0;
+  document.getElementById('balLiquidez').value = bal.liquidez || prevSavingsBal?.liquidez || 0;
   document.getElementById('balNotas').value = bal.notas || '';
 
   document.getElementById('balanceSummaryList').innerHTML = `

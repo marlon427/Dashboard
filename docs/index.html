@@ -103,12 +103,12 @@
             <span id="kpiSpentSub" class="kpi-sub">Ingresos: $0.00</span>
           </article>
           <article class="kpi-card">
-            <span class="kpi-label">Balance disponible</span>
+            <span id="kpiRemainingLabel" class="kpi-label">Presupuesto disponible</span>
             <strong id="kpiRemaining" class="kpi-value">$0.00</strong>
             <span id="kpiRemainingSub" class="kpi-sub">Liquidez: $0.00</span>
           </article>
           <article class="kpi-card">
-            <span class="kpi-label">Ahorro estimado</span>
+            <span id="kpiSavingsLabel" class="kpi-label">Meta de ahorro</span>
             <strong id="kpiSavings" class="kpi-value">$0.00</strong>
             <span id="kpiSavingsSub" class="kpi-sub">Meta: $0.00</span>
           </article>
@@ -244,13 +244,14 @@
             <div class="card-header wrap" style="margin-bottom:0.85rem">
               <div>
                 <h2>Diagnóstico y simulador de ahorro</h2>
-                <p class="muted small">Análisis local en tu navegador sobre tus datos privados</p>
+                <p id="planContextLine" class="muted small">Análisis local en tu navegador sobre tus datos privados</p>
               </div>
               <div class="action-buttons">
                 <select id="planWindowSelect" class="input-select" aria-label="Ventana de análisis">
-                  <option value="3" selected>Últimos 3 meses</option>
-                  <option value="6">Últimos 6 meses</option>
-                  <option value="ALL">Todo el historial</option>
+                  <option value="3" selected>Últimos 3 meses cerrados</option>
+                  <option value="6">Últimos 6 meses cerrados</option>
+                  <option value="ALL">Todo el historial cerrado</option>
+                  <option value="3_INC">Últimos 3 meses (incl. actual)</option>
                 </select>
                 <button id="btnOpenAiExport" class="btn btn-secondary">📋 Resumen para IA</button>
               </div>
@@ -276,7 +277,12 @@
             </div>
           </article>
 
-          <div class="kpi-grid">
+          <div class="kpi-grid kpi-grid-5">
+            <article id="planKpiAccumulatedCard" class="kpi-card kpi-card-interactive" role="button" tabindex="0" title="Clic para actualizar en Balance">
+              <span class="kpi-label">Ahorro acumulado</span>
+              <strong id="planKpiAccumulated" class="kpi-value ok">$0.00</strong>
+              <span id="planKpiAccumulatedSub" class="kpi-sub">Registrar en Balance</span>
+            </article>
             <article class="kpi-card">
               <span class="kpi-label">Tasa de ahorro actual</span>
               <strong id="planKpiCurrentSave" class="kpi-value">0%</strong>

@@ -96,6 +96,48 @@ test('buildFinancialDiagnosis calcula en centavos, descuenta devoluciones y dete
   assert.equal(ef.coveredMonths, 4.5);
 });
 
+test('buildFinancialDiagnosis excluye por defecto el mes en curso incompleto para no distorsionar promedios', () => {
+  const data = buildSyntheticFixture();
+  // Agregar mes en curso parcial (día 2 del mes con un gasto mínimo)
+  data.gastos.push({
+    id: '2026-04-partial',
+    mes: '2026-04',
+    fecha: '2026-04-02',
+    quincena: 'Q1',
+    comercio: 'SYNTHETIC_VENDOR_B1',
+    monto: 10,
+    categoria: 'SYNTHETIC_CAT_BASIC_1',
+    tipo: 'Básico'
+  });
+  data.balances.push({
+    mes: '2026-04',
+    ingresosQ1: 250,
+    ingresosQ2: 250,
+    metaAhorro: 150,
+    ahorroAcumulado: 0,
+    liquidez: 0
+  });
+
+  const diagClosed = buildFinancialDiagnosis(data, {
+    monthsWindow: '3',
+    referenceDate: new Date(2026, 3, 2)
+  });
+  assert.equal(diagClosed.excludedCurrentMonth, true);
+  assert.deepEqual(diagClosed.months, ['2026-03', '2026-02', '2026-01']);
+  assert.equal(diagClosed.avgSpent, 200);
+  // Conserva último ahorro acumulado registrado (>0) cuando el mes actual aún está en 0
+  assert.equal(diagClosed.currentAccumulatedSavings, 400);
+  assert.equal(diagClosed.savingsReferenceMonth, '2026-03');
+
+  const diagIncluded = buildFinancialDiagnosis(data, {
+    monthsWindow: '3',
+    includeCurrentMonth: true,
+    referenceDate: new Date(2026, 3, 2)
+  });
+  assert.equal(diagIncluded.excludedCurrentMonth, false);
+  assert.deepEqual(diagIncluded.months, ['2026-04', '2026-03', '2026-02']);
+});
+
 test('buildFinancialDiagnosis tolera entradas vacías o corruptas sin NaN', () => {
   const diag = buildFinancialDiagnosis({
     gastos: [
