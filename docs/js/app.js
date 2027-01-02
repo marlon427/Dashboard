@@ -1,6 +1,6 @@
-import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-7';
-import { GoogleSheetsClient } from './sheets-api.js?v=20270102-7';
-import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-7';
+import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-8';
+import { GoogleSheetsClient } from './sheets-api.js?v=20270102-8';
+import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-8';
 import {
   RULE_PRESETS,
   DEFAULT_RULE,
@@ -15,7 +15,7 @@ import {
   formatPersonalGoalNotes,
   parseGoalMetaFlags,
   formatFinancialGoalNotes
-} from './planner.js?v=20270102-7';
+} from './planner.js?v=20270102-8';
 
 const PLANNER_PREFS_KEY = 'dashboard_planner_prefs_v1';
 const RANGE_OPTIONS = new Set(['LAST_3', 'LAST_6', 'ALL_MONTHS']);
@@ -2638,8 +2638,19 @@ function openAiExportModal() {
 function refreshAiExportPreview() {
   const mode = document.querySelector('input[name="aiExportMode"]:checked')?.value || 'full';
   const { diagnosis, simulation } = getCurrentPlanData();
+  const currentBal = getCurrentBalance();
+  const totalMonthlyBudget = sum(
+    state.presupuestos.filter((p) => p.activo && p.limite > 0),
+    (p) => p.limite
+  );
   document.getElementById('aiExportText').value = generateAiSummaryMarkdown(diagnosis, simulation, state.metas, {
-    anonymized: mode === 'anon'
+    anonymized: mode === 'anon',
+    currentContext: {
+      totalMonthlyBudget,
+      currentMonthLabel: currentBal.mes,
+      currentMonthIncome: currentBal.ingresosQ1 + currentBal.ingresosQ2,
+      currentMonthSavingsGoal: currentBal.metaAhorro
+    }
   });
 }
 

@@ -323,4 +323,24 @@ test('computeSavingsAllocation reparte ahorro acumulado en sobres e ignora emerg
   });
   assert.equal(over.unallocatedSavings, 0);
   assert.equal(over.overAllocated, 10);
+
+  // Resumen para IA incluye sobres/fugas/comercios en modo completo, excluye metas personales y respeta anonimizado
+  const data = buildSyntheticFixture();
+  const diag = buildFinancialDiagnosis(data, { monthsWindow: '3', rule: { basico: 50, lujo: 20, ahorro: 30 } });
+  const sim = simulateSavingsPlan(diag, {}, metas, new Date(2026, 3, 1));
+  const fullMd = generateAiSummaryMarkdown(diag, sim, metas, {
+    anonymized: false,
+    currentContext: { totalMonthlyBudget: 185, currentMonthLabel: '2026-04', currentMonthIncome: 520, currentMonthSavingsGoal: 150 }
+  });
+  assert.ok(fullMd.includes('Ahorro acumulado total'));
+  assert.ok(fullMd.includes('Compromiso futuro en metas de compra'));
+  assert.ok(fullMd.includes('SYNTHETIC VENDOR L1'));
+  assert.ok(fullMd.includes('SYNTHETIC_PURCHASE_GOAL'));
+  assert.ok(!fullMd.includes('SYNTHETIC_PERSONAL_GOAL'));
+
+  const anonMd = generateAiSummaryMarkdown(diag, sim, metas, { anonymized: true });
+  assert.ok(!anonMd.includes('$'));
+  assert.ok(!anonMd.includes('SYNTHETIC VENDOR L1'));
+  assert.ok(!anonMd.includes('SYNTHETIC_PURCHASE_GOAL'));
+  assert.ok(!anonMd.includes('SYNTHETIC_PERSONAL_GOAL'));
 });

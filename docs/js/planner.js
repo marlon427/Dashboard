@@ -777,11 +777,39 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
   };
 }
 
-export function generateAiSummaryMarkdown(diagnosis, simulation, metas = [], { anonymized = false } = {}) {
+export function generateAiSummaryMarkdown(
+  diagnosis,
+  simulation,
+  metas = [],
+  { anonymized = false, currentContext = null } = {}
+) {
   const r = diagnosis.rule;
   const lines = [];
+  const alloc =
+    simulation?.savingsAllocation ||
+    computeSavingsAllocation({
+      currentAccumulatedSavings: diagnosis?.currentAccumulatedSavings,
+      currentLiquidity: diagnosis?.currentLiquidity,
+      emergencyFund: diagnosis?.emergencyFund,
+      metas
+    });
 
-  lines.push('# Solicitud de Plan Financiero Personalizado');
+  const orderedMonths = [...(diagnosis.months || [])].sort();
+  const periodLabel =
+    orderedMonths.length === 0
+      ? `${diagnosis.monthCount} mes(es)`
+      : orderedMonths.length === 1
+        ? orderedMonths[0]
+        : `${orderedMonths[0]} a ${orderedMonths[orderedMonths.length - 1]} (${diagnosis.monthCount} meses)`;
+  const exclNote = diagnosis.excludedCurrentMonth ? `, excluyendo mes en curso ${diagnosis.currentYm}` : '';
+
+  const totalBudgetFromStats = round2((diagnosis.categoryStats || []).reduce((acc, c) => acc + Math.max(0, safeNum(c.limite)), 0));
+  const totalMonthlyBudget =
+    safeNum(currentContext?.totalMonthlyBudget) > 0 ? round2(currentContext.totalMonthlyBudget) : totalBudgetFromStats;
+  const currentMonthIncome = safeNum(currentContext?.currentMonthIncome);
+  const currentMonthSavingsGoal = safeNum(currentContext?.currentMonthSavingsGoal);
+
+  lines.push('# Solicitud de Presupuesto Proyectado y Plan de Ahorro');
   lines.push('');
   if (anonymized) {
     lines.push('> Modo Anonimizado: porcentajes relativos sin montos absolutos, comercios ni nombres de metas.');
@@ -789,33 +817,64 @@ export function generateAiSummaryMarkdown(diagnosis, simulation, metas = [], { a
   }
 
   lines.push(
-    `Analiza los últimos **${diagnosis.monthCount} mes(es)** para optimizar ahorro (regla objetivo: **${r.basico}% Básico / ${r.lujo}% Lujo / ${r.ahorro}% Ahorro**).`
+    `Analiza el período **${periodLabel}**${exclNote} para diseñar un presupuesto proyectado enfocado en el ahorro (regla objetivo: **${r.basico}% Básico / ${r.lujo}% Lujo / ${r.ahorro}% Ahorro**).`
   );
   lines.push('');
   lines.push('## 1. Radiografía Actual vs Regla Objetivo');
   lines.push(`- **Básico:** ${diagnosis.actualPct.basico}% (objetivo ≤ ${r.basico}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.avgBasico)}/mes`}`);
   lines.push(`- **Lujo:** ${diagnosis.actualPct.lujo}% (objetivo ≤ ${r.lujo}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.avgLujo)}/mes`}`);
   lines.push(
-    `- **Ahorro estimado:** ${diagnosis.actualPct.ahorro}% (objetivo ≥ ${r.ahorro}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.estimatedMonthlySavings)}/mes`}`
+    `- **Ahorro mensual actual:** ${diagnosis.actualPct.ahorro}% (objetivo ≥ ${r.ahorro}%)${anonymized ? '' : ` — ${fmtUsd(diagnosis.estimatedMonthlySavings)}/mes`}`
   );
   if (!anonymized) {
-    lines.push(`- **Ingreso mensual promedio:** ${fmtUsd(diagnosis.avgIncome)}/mes`);
+    lines.push(`- **Ingreso mensual promedio analizado:** ${fmtUsd(diagnosis.avgIncome)}/mes`);
+    if (currentMonthIncome > 0 && Math.abs(currentMonthIncome - diagnosis.avgIncome) >= 1) {
+      lines.push(`- **Ingreso mensual actual registrado (${currentContext?.currentMonthLabel || 'mes actual'}):** ${fmtUsd(currentMonthIncome)}/mes`);
+    }
+    if (totalMonthlyBudget > 0) {
+      lines.push(`- **Presupuesto mensual configurado vs gasto real:** límite ${fmtUsd(totalMonthlyBudget)}/mes vs gasto promedio ${fmtUsd(diagnosis.avgSpent)}/mes`);
+    } else {
+      lines.push(`- **Gasto mensual promedio:** ${fmtUsd(diagnosis.avgSpent)}/mes`);
+    }
+    if (currentMonthSavingsGoal > 0) {
+      lines.push(`- **Meta de ahorro mensual definida en Balance:** ${fmtUsd(currentMonthSavingsGoal)}/mes`);
+    }
     lines.push(
-      `- **Fondo de emergencia sugerido:** 3 meses = ${fmtUsd(diagnosis.emergencyFund.months3)} | 6 meses = ${fmtUsd(diagnosis.emergencyFund.months6)} (cobertura actual: ${diagnosis.emergencyFund.coveredMonths}m)`
+      `- **Ahorro acumulado total:** ${fmtUsd(alloc.totalSavings)} (apartado hoy en metas: ${fmtUsd(alloc.allocatedToday)} · ahorro libre: ${fmtUsd(alloc.unallocatedSavings)})`
     );
+    const freeMonths = alloc.allocatedToday > 0 ? alloc.freeCoveredMonths : diagnosis.emergencyFund.coveredMonths;
+    lines.push(
+      `- **Fondo de emergencia sugerido:** 3 meses = ${fmtUsd(diagnosis.emergencyFund.months3)} | 6 meses = ${fmtUsd(diagnosis.emergencyFund.months6)} (cobertura libre actual: ~${freeMonths}m)`
+    );
+    if (alloc.committedTarget > 0) {
+      lines.push(
+        `- **Compromiso futuro en metas de compra:** ${fmtUsd(alloc.committedTarget)} (faltan ${fmtUsd(alloc.remainingToCommit)} por apartar · si se pagaran hoy quedarían ${fmtUsd(alloc.afterGoalsSavings)} o ~${alloc.afterGoalsCoveredMonths}m de emergencia · extra necesario para no bajar de 3M: ${fmtUsd(alloc.neededToKeepEmergency3M)})`
+      );
+    }
   } else {
-    lines.push(`- **Cobertura actual de fondo de emergencia:** ~${diagnosis.emergencyFund.coveredMonths} meses de gastos básicos`);
+    const freeMonths = alloc.allocatedToday > 0 ? alloc.freeCoveredMonths : diagnosis.emergencyFund.coveredMonths;
+    lines.push(`- **Cobertura libre actual de fondo de emergencia:** ~${freeMonths} meses de gastos básicos`);
+    if (alloc.committedTarget > 0) {
+      lines.push(`- **Respaldo estimado tras cumplir metas de compra actuales:** ~${alloc.afterGoalsCoveredMonths} meses de gastos básicos`);
+    }
   }
 
   lines.push('');
-  lines.push('## 2. Distribución por Categoría');
-  for (const c of diagnosis.categoryStats.slice(0, 12)) {
+  lines.push('## 2. Presupuesto y Gasto Real por Categoría');
+  for (const c of diagnosis.categoryStats || []) {
     const pctLabel = diagnosis.avgIncome > 0 ? `${c.pctOfIncome}% del ingreso` : `${c.pctOfTotal}% del gasto`;
     const exc = c.monthsExceeded > 0 ? ` *(excedida ${c.monthsExceeded}/${diagnosis.monthCount} meses)*` : '';
     if (anonymized) {
       lines.push(`- **${c.categoria}** (${c.tipoDefault}): ${pctLabel} (${c.pctOfTotal}% del gasto)${exc}`);
     } else {
-      lines.push(`- **${c.categoria}** (${c.tipoDefault}): ${fmtUsd(c.avgMonthly)}/mes (${pctLabel}, límite ${fmtUsd(c.limite)})${exc}`);
+      const leakNote = c.excessMonthly > 0 ? ` · **fuga +${fmtUsd(c.excessMonthly)}/mes**` : '';
+      const topNote =
+        c.topMerchants && c.topMerchants.length > 0
+          ? ` · principales: ${c.topMerchants.map((m) => `${m.merchant} (${fmtUsd(m.avgMonthly)}/m)`).join(', ')}`
+          : '';
+      lines.push(
+        `- **${c.categoria}** (${c.tipoDefault}): ${fmtUsd(c.avgMonthly)}/mes (${pctLabel}, límite ${fmtUsd(c.limite)})${leakNote}${exc}${topNote}`
+      );
     }
   }
 
@@ -868,19 +927,30 @@ export function generateAiSummaryMarkdown(diagnosis, simulation, metas = [], { a
     }
   }
 
-  if (metas.length > 0) {
+  const financialMetas = (Array.isArray(metas) ? metas : []).filter((m) => !parseGoalMetaFlags(m).isPersonal);
+  if (financialMetas.length > 0) {
     lines.push('');
-    lines.push('## 5. Metas Personales');
-    metas.forEach((m, idx) => {
+    lines.push('## 5. Metas Financieras');
+    financialMetas.forEach((m, idx) => {
+      const flags = parseGoalMetaFlags(m);
       const proj = simulation?.goalsProjection?.find((g) => g.id === m.id);
       const pct = proj ? `${proj.progressPct}%` : '0%';
+      const sourceNote = flags.isExecuted
+        ? 'ya ejecutada y descontada'
+        : flags.deductsFromSavings
+          ? 'sale del ahorro acumulado'
+          : flags.isEmergency
+            ? 'fondo de emergencia'
+            : 'cuenta externa';
       if (anonymized) {
         const eta = proj?.monthsWithPlan != null ? `~${proj.monthsWithPlan} meses` : 'sin plazo';
-        lines.push(`- **Meta ${idx + 1}** (${m.categoria || 'General'}, prioridad ${m.prioridad || 'Media'}): avance ${pct}, estimado ${eta}`);
+        lines.push(`- **Meta ${idx + 1}** (${m.categoria || 'General'}, prioridad ${m.prioridad || 'Media'}, ${sourceNote}): avance ${pct}, estimado ${eta}`);
       } else {
-        const eta = proj?.etaWithPlan ? `estimado ${proj.etaWithPlan} (${proj.monthsWithPlan}m)` : 'sin aporte definido';
+        const eta = proj?.etaWithPlan ? `estimado ${proj.etaWithPlan} (${proj.monthsWithPlan}m)` : 'sin aporte mensual definido';
+        const targetDateNote = m.fechaObjetivo ? `, fecha objetivo ${m.fechaObjetivo}` : '';
+        const aporteNote = safeNum(m.aporteMensual) > 0 ? `, aporte ${fmtUsd(m.aporteMensual)}/mes` : '';
         lines.push(
-          `- **${m.nombre}** (${m.categoria || 'General'}, prioridad ${m.prioridad || 'Media'}): ${fmtUsd(m.ahorroActual)} / ${fmtUsd(m.montoObjetivo)} (${pct}) · ${eta}`
+          `- **${m.nombre}** (${m.categoria || 'General'}, prioridad ${m.prioridad || 'Media'}, ${sourceNote}${targetDateNote}): ${fmtUsd(m.ahorroActual)} / ${fmtUsd(m.montoObjetivo)} (${pct}${aporteNote}) · ${eta}`
         );
       }
     });
@@ -888,9 +958,9 @@ export function generateAiSummaryMarkdown(diagnosis, simulation, metas = [], { a
 
   lines.push('');
   lines.push('## Solicitud');
-  lines.push('1. Evalúa la viabilidad de la meta de ahorro y prioriza oportunidades de recorte.');
-  lines.push('2. Propón un plan de acción para los próximos 3 meses.');
-  lines.push('3. Sugiere controles semanales/quincenales para gastos hormiga y fin de semana.');
+  lines.push('1. Diseña un **presupuesto mensual proyectado por categoría** en tabla (`Categoría | Gasto actual | Límite actual | Límite sugerido | Ahorro mensual`) enfocado en maximizar el ahorro de forma realista.');
+  lines.push('2. Propón cómo repartir el **ahorro mensual entre mis metas financieras** y el **fondo de emergencia (3M / 6M)** para cumplir mis metas sin quedarme debajo de 3 meses de respaldo.');
+  lines.push('3. Define **reglas prácticas por quincena (Q1/Q2) y fin de semana** para reducir las categorías con fuga y los gastos hormiga.');
 
   return lines.join('\n');
 }
