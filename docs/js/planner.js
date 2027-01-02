@@ -53,6 +53,33 @@ export function isVerifiedNotDuplicate(gasto) {
   return /\[Verificado\]/i.test(String(gasto?.notas || ''));
 }
 
+const PERSONAL_GOAL_CATEGORIES = new Set([
+  'salud / fitness',
+  'estudio / carrera',
+  'hábito',
+  'habito',
+  'proyecto',
+  'organización',
+  'organizacion'
+]);
+
+export function parsePersonalGoalMeta(meta) {
+  const rawNotes = String(meta?.notas || '');
+  const tagMatch = rawNotes.match(/^\s*\[Personal(?:\|([^\]]*))?\]\s*/i);
+  const catLower = String(meta?.categoria || '').trim().toLowerCase();
+  const isPersonal = Boolean(tagMatch) || PERSONAL_GOAL_CATEGORIES.has(catLower);
+  const unit = tagMatch?.[1]?.trim() || '%';
+  const cleanNotes = tagMatch ? rawNotes.slice(tagMatch[0].length).trim() : rawNotes.trim();
+  return { isPersonal, unit, cleanNotes };
+}
+
+export function formatPersonalGoalNotes(cleanNotes, unit = '%') {
+  const clean = String(cleanNotes || '').trim();
+  const u = String(unit || '%').replace(/[\[\]|]/g, '').trim() || '%';
+  const tag = u === '%' ? '[Personal]' : `[Personal|${u}]`;
+  return clean ? `${tag} ${clean}` : tag;
+}
+
 /**
  * Detecta posibles transacciones duplicadas (mismo comercio normalizado, mismo monto y fecha dentro de ±1 día).
  */
@@ -253,6 +280,23 @@ export function buildFinancialDiagnosis(
       }
     }
 
+    const catMerchantCents = new Map();
+    for (const g of items) {
+      if (isRefundTransaction(g) || safeNum(g.monto) <= 0) continue;
+      const mk = normalizeMerchantKey(g.comercio);
+      if (!mk) continue;
+      catMerchantCents.set(mk, (catMerchantCents.get(mk) || 0) + toCents(g.monto));
+    }
+    const topMerchants = [...catMerchantCents.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([merchant, cents]) => ({
+        merchant,
+        avgMonthly: fromCents(Math.round(cents / monthCount))
+      }));
+
+    const excessMonthly = limite > 0 ? round2(Math.max(0, avgMonthly - limite)) : 0;
+
     categoryStats.push({
       categoria: cat,
       tipoDefault,
@@ -263,6 +307,10 @@ export function buildFinancialDiagnosis(
       txCount: items.length,
       monthsExceeded,
       avgExcess: monthsExceeded > 0 ? fromCents(Math.round(totalExcessCents / monthsExceeded)) : 0,
+      excessMonthly,
+      annualSpend: round2(avgMonthly * 12),
+      annualExcess: round2(excessMonthly * 12),
+      topMerchants,
       pctOfTotal: avgSpent > 0 ? round1((avgMonthly / avgSpent) * 100) : 0,
       pctOfIncome: avgIncome > 0 ? round1((avgMonthly / avgIncome) * 100) : 0
     });
@@ -487,27 +535,49 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
   const projectedSavingsRatePct = avgIncome > 0 ? round1((projectedMonthlySavings / avgIncome) * 100) : 0;
   const gapToSavingsTarget = avgIncome > 0 ? round2(safeNum(diagnosis?.targetAmounts?.ahorro) - projectedMonthlySavings) : 0;
 
-  const activeMetas = safeMetas.filter((m) => String(m?.estado || 'Activa').toLowerCase() !== 'completada');
-  const totalDeclaredAporte = activeMetas.reduce((acc, m) => acc + Math.max(0, safeNum(m?.aporteMensual)), 0);
+  const activeFinancialMetas = safeMetas.filter(
+    (m) => !parsePersonalGoalMeta(m).isPersonal && String(m?.estado || 'Activa').toLowerCase() !== 'completada'
+  );
+  const totalDeclaredAporte = activeFinancialMetas.reduce((acc, m) => acc + Math.max(0, safeNum(m?.aporteMensual)), 0);
 
   const goalsProjection = safeMetas.map((meta) => {
+    const personalInfo = parsePersonalGoalMeta(meta);
     const objetivo = Math.max(0, safeNum(meta?.montoObjetivo));
     const actual = Math.max(0, safeNum(meta?.ahorroActual));
     const remaining = round2(Math.max(0, objetivo - actual));
     const progressPct = objetivo > 0 ? round1(Math.min(100, (actual / objetivo) * 100)) : 0;
     const isCompleted = (objetivo > 0 && remaining <= 0) || String(meta?.estado || '').toLowerCase() === 'completada';
 
+    if (personalInfo.isPersonal) {
+      return {
+        ...meta,
+        isPersonal: true,
+        unit: personalInfo.unit,
+        cleanNotes: personalInfo.cleanNotes,
+        remaining,
+        progressPct,
+        isCompleted,
+        baseAporte: 0,
+        plannedAporte: 0,
+        monthsCurrent: null,
+        monthsWithPlan: null,
+        etaCurrent: null,
+        etaWithPlan: null,
+        monthsSaved: 0
+      };
+    }
+
     const declaredAporte = Math.max(0, safeNum(meta?.aporteMensual));
     const baseAporte =
       declaredAporte > 0
         ? declaredAporte
-        : Math.max(0, safeNum(diagnosis?.estimatedMonthlySavings)) / Math.max(1, activeMetas.length);
+        : Math.max(0, safeNum(diagnosis?.estimatedMonthlySavings)) / Math.max(1, activeFinancialMetas.length);
 
     const share = isCompleted
       ? 0
       : totalDeclaredAporte > 0 && declaredAporte > 0
         ? declaredAporte / totalDeclaredAporte
-        : 1 / Math.max(1, activeMetas.length);
+        : 1 / Math.max(1, activeFinancialMetas.length);
 
     const plannedAporte = round2(baseAporte + totalMonthlyCut * share);
     const monthsCurrent = isCompleted ? 0 : baseAporte > 0 && remaining > 0 ? Math.ceil(remaining / baseAporte) : null;
@@ -515,6 +585,9 @@ export function simulateSavingsPlan(diagnosis, cutsByCategory = {}, metas = [], 
 
     return {
       ...meta,
+      isPersonal: false,
+      unit: 'USD',
+      cleanNotes: personalInfo.cleanNotes,
       remaining,
       progressPct,
       isCompleted,

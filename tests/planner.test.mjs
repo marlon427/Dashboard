@@ -10,7 +10,9 @@ const {
   simulateSavingsPlan,
   generateAiSummaryMarkdown,
   detectPotentialDuplicates,
-  normalizeRule
+  normalizeRule,
+  parsePersonalGoalMeta,
+  formatPersonalGoalNotes
 } = await import(`data:text/javascript;base64,${Buffer.from(plannerSrc, 'utf8').toString('base64')}`);
 
 function buildSyntheticFixture() {
@@ -189,4 +191,38 @@ test('simulateSavingsPlan y modo anonimizado de generateAiSummaryMarkdown', () =
   assert.ok(!anon.includes('SYNTHETIC SUB SVC'));
   assert.ok(!anon.includes('SYNTHETIC_GOAL_1'));
   assert.ok(anon.includes('Meta 1'));
+});
+
+test('categoryStats expone topMerchants y fugas, y metas personales no alteran metas financieras', () => {
+  const data = buildSyntheticFixture();
+  const personalGoal = {
+    id: 'syn-personal-1',
+    nombre: 'SYNTHETIC_PERSONAL_GOAL',
+    categoria: 'Hábito',
+    montoObjetivo: 12,
+    ahorroActual: 3,
+    aporteMensual: 0,
+    fechaObjetivo: '2026-12',
+    prioridad: 'Alta',
+    estado: 'En progreso',
+    notas: formatPersonalGoalNotes('Leer 1 capítulo diario', 'libros')
+  };
+  const parsed = parsePersonalGoalMeta(personalGoal);
+  assert.equal(parsed.isPersonal, true);
+  assert.equal(parsed.unit, 'libros');
+  assert.equal(parsed.cleanNotes, 'Leer 1 capítulo diario');
+
+  const diag = buildFinancialDiagnosis(data, { monthsWindow: '3', rule: { basico: 50, lujo: 20, ahorro: 30 } });
+  const luxCat = diag.categoryStats.find((c) => c.categoria === 'SYNTHETIC_CAT_LUXURY_1');
+  assert.ok(luxCat);
+  assert.equal(luxCat.excessMonthly, 20);
+  assert.equal(luxCat.topMerchants[0].merchant, 'SYNTHETIC VENDOR L1');
+
+  const sim = simulateSavingsPlan(diag, { SYNTHETIC_CAT_LUXURY_1: 50 }, [...data.metas, personalGoal], new Date(2026, 3, 1));
+  const finGoal = sim.goalsProjection.find((g) => g.id === 'syn-goal-1');
+  const pGoal = sim.goalsProjection.find((g) => g.id === 'syn-personal-1');
+  assert.equal(finGoal.monthsWithPlan, 3);
+  assert.equal(pGoal.isPersonal, true);
+  assert.equal(pGoal.progressPct, 25);
+  assert.equal(pGoal.unit, 'libros');
 });

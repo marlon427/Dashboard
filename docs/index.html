@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://accounts.google.com" crossorigin />
   <link rel="preconnect" href="https://sheets.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="css/styles.css?v=20270102-3" />
+  <link rel="stylesheet" href="css/styles.css?v=20270102-4" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="js/app.js?v=20270102-3"></script>
+  <script type="module" src="js/app.js?v=20270102-4"></script>
 </head>
 <body>
   <section id="authGate" class="auth-gate">
@@ -232,18 +232,17 @@
       <!-- SECCIÓN C: PLANIFICACIÓN -->
       <section id="tab-planificacion" class="tab-panel">
         <div class="subtabs" role="tablist">
-          <button type="button" class="subtab active" data-subtab="diagnostico">Diagnóstico y Simulador</button>
-          <button type="button" class="subtab" data-subtab="presupuestos">Presupuestos</button>
-          <button type="button" class="subtab" data-subtab="metas">Metas y Emergencia</button>
+          <button type="button" class="subtab active" data-subtab="diagnostico">Control y Presupuesto</button>
+          <button type="button" class="subtab" data-subtab="metas">Metas</button>
           <button type="button" class="subtab" data-subtab="historico">Comparativa Histórica</button>
         </div>
 
-        <!-- SUBTAB C1: DIAGNÓSTICO Y SIMULADOR -->
+        <!-- SUBTAB C1: CONTROL, FUGAS, SIMULADOR Y PRESUPUESTO -->
         <div id="subtab-diagnostico" class="subtab-panel active">
           <article class="card" style="margin-bottom:1rem">
             <div class="card-header wrap" style="margin-bottom:0.85rem">
               <div>
-                <h2>Diagnóstico y simulador de ahorro</h2>
+                <h2>Control de gastos y presupuesto</h2>
                 <p id="planContextLine" class="muted small">Análisis local en tu navegador sobre tus datos privados</p>
               </div>
               <div class="action-buttons">
@@ -301,6 +300,56 @@
           </div>
 
           <article class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap">
+              <div>
+                <h2>¿Dónde se está yendo tu dinero?</h2>
+                <p class="muted small">Ordenado por fuga vs presupuesto y mayor impacto mensual · clic para ver los gastos</p>
+              </div>
+            </div>
+            <div id="planLeaksList" class="leak-list"></div>
+          </article>
+
+          <article class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap">
+              <div>
+                <h2>Simulador de recortes</h2>
+                <p class="muted small">Ajusta porcentajes por categoría para ver cuánto ahorras y aplicarlo directo a tus límites</p>
+              </div>
+              <div class="action-buttons">
+                <button id="btnResetSim" class="btn btn-ghost btn-sm">Reiniciar</button>
+                <button id="btnApplyPlanBudgets" class="btn btn-primary btn-sm">Aplicar recortes a Presupuestos</button>
+              </div>
+            </div>
+            <div id="planSimulatorList" class="sim-list"></div>
+            <div id="planSimulatorSummary" class="sim-summary"></div>
+          </article>
+
+          <article id="budgetsCard" class="card" style="margin-bottom:1rem">
+            <div class="card-header wrap">
+              <div>
+                <h2>Categorías y límites mensuales</h2>
+                <p id="totalBudgetCaption" class="muted small">Define límites mensuales y colores consistentes</p>
+              </div>
+              <button id="btnAddCategory" class="btn btn-primary btn-sm">+ Nueva categoría</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Color</th>
+                    <th>Categoría</th>
+                    <th>Límite mensual (USD)</th>
+                    <th>Tipo por defecto</th>
+                    <th>Activa</th>
+                    <th class="actions-col">Guardar</th>
+                  </tr>
+                </thead>
+                <tbody id="budgetsTableBody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card" style="margin-bottom:1rem">
             <div class="card-header">
               <h2>Hallazgos principales</h2>
             </div>
@@ -330,53 +379,23 @@
               <div id="planRecurringList" class="compact-list"></div>
             </article>
           </div>
+        </div>
 
-          <article class="card">
+        <!-- SUBTAB C2: METAS PERSONALES Y DE AHORRO -->
+        <div id="subtab-metas" class="subtab-panel">
+          <article class="card" style="margin-bottom:1rem">
             <div class="card-header wrap">
               <div>
-                <h2>Simulador de recortes</h2>
-                <p class="muted small">Ajusta porcentajes por categoría para proyectar tu nuevo ahorro</p>
+                <h2>Metas personales</h2>
+                <p class="muted small">Hábitos, salud, estudio, proyectos y organización personal (sin dinero)</p>
               </div>
               <div class="action-buttons">
-                <button id="btnResetSim" class="btn btn-ghost btn-sm">Reiniciar</button>
-                <button id="btnApplyPlanBudgets" class="btn btn-primary btn-sm">Aplicar recortes a Presupuestos y Balance</button>
+                <button id="btnAddPersonalGoal" class="btn btn-primary btn-sm">+ Nueva meta personal</button>
               </div>
             </div>
-            <div id="planSimulatorList" class="sim-list"></div>
-            <div id="planSimulatorSummary" class="sim-summary"></div>
+            <div id="personalGoalsContainer" class="goal-grid"></div>
           </article>
-        </div>
 
-        <!-- SUBTAB C2: PRESUPUESTOS -->
-        <div id="subtab-presupuestos" class="subtab-panel">
-          <article class="card">
-            <div class="card-header wrap">
-              <div>
-                <h2>Categorías y límites mensuales</h2>
-                <p id="totalBudgetCaption" class="muted small">Define límites mensuales y colores consistentes</p>
-              </div>
-              <button id="btnAddCategory" class="btn btn-primary btn-sm">+ Nueva categoría</button>
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Color</th>
-                    <th>Categoría</th>
-                    <th>Límite mensual (USD)</th>
-                    <th>Tipo por defecto</th>
-                    <th>Activa</th>
-                    <th class="actions-col">Guardar</th>
-                  </tr>
-                </thead>
-                <tbody id="budgetsTableBody"></tbody>
-              </table>
-            </div>
-          </article>
-        </div>
-
-        <!-- SUBTAB C3: METAS Y EMERGENCIA -->
-        <div id="subtab-metas" class="subtab-panel">
           <article class="card" style="margin-bottom:1rem">
             <div class="card-header wrap">
               <div>
@@ -391,12 +410,12 @@
           <article class="card">
             <div class="card-header wrap">
               <div>
-                <h2>Metas de ahorro</h2>
+                <h2>Metas de ahorro ($)</h2>
                 <p class="muted small">Progreso y fecha estimada según tu ritmo actual vs plan simulado</p>
               </div>
               <div class="action-buttons">
                 <button id="btnInitMetasSheet" class="btn btn-secondary btn-sm hidden">Crear hoja "Metas"</button>
-                <button id="btnAddGoal" class="btn btn-primary btn-sm">+ Nueva meta</button>
+                <button id="btnAddGoal" class="btn btn-primary btn-sm">+ Nueva meta de ahorro</button>
               </div>
             </div>
             <div id="planGoalsContainer" class="goal-grid"></div>
@@ -743,7 +762,7 @@
     </form>
   </dialog>
 
-  <!-- MODAL: META PERSONAL -->
+  <!-- MODAL: META PERSONAL O DE AHORRO -->
   <dialog id="goalModal" class="modal">
     <form id="goalForm" class="modal-box">
       <div class="modal-header">
@@ -755,19 +774,19 @@
 
       <div class="form-grid">
         <div class="field full">
+          <label for="goalKind">Tipo de meta</label>
+          <select id="goalKind" class="input-select full-width">
+            <option value="personal">Personal (hábito, proyecto, salud, estudio)</option>
+            <option value="financial">Financiera (ahorro en USD)</option>
+          </select>
+        </div>
+        <div class="field full">
           <label for="goalNombre">Nombre de la meta</label>
-          <input id="goalNombre" type="text" class="input" placeholder="Nombre de la meta..." required />
+          <input id="goalNombre" type="text" class="input" placeholder="Ej: Leer 12 libros, Ir al gym, Fondo de viaje..." required />
         </div>
         <div class="field">
           <label for="goalCategoria">Categoría</label>
-          <select id="goalCategoria" class="input-select full-width">
-            <option value="Emergencia">Emergencia</option>
-            <option value="Ahorro / Inversión">Ahorro / Inversión</option>
-            <option value="Viaje">Viaje</option>
-            <option value="Compra grande">Compra grande</option>
-            <option value="Deuda">Deuda</option>
-            <option value="Personal">Personal</option>
-          </select>
+          <select id="goalCategoria" class="input-select full-width"></select>
         </div>
         <div class="field">
           <label for="goalPrioridad">Prioridad</label>
@@ -778,16 +797,20 @@
           </select>
         </div>
         <div class="field">
-          <label for="goalObjetivo">Monto objetivo (USD)</label>
-          <input id="goalObjetivo" type="number" step="0.01" min="1" class="input" placeholder="0.00" required />
+          <label id="goalObjetivoLabel" for="goalObjetivo">Monto objetivo (USD)</label>
+          <input id="goalObjetivo" type="number" step="0.01" min="1" class="input" placeholder="100" required />
         </div>
         <div class="field">
-          <label for="goalActual">Ahorro actual (USD)</label>
-          <input id="goalActual" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+          <label id="goalActualLabel" for="goalActual">Ahorro actual (USD)</label>
+          <input id="goalActual" type="number" step="0.01" min="0" class="input" placeholder="0" required />
         </div>
-        <div class="field">
+        <div id="goalAporteField" class="field">
           <label for="goalAporte">Aporte mensual (USD)</label>
-          <input id="goalAporte" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+          <input id="goalAporte" type="number" step="0.01" min="0" class="input" placeholder="0.00" />
+        </div>
+        <div id="goalUnitField" class="field hidden">
+          <label for="goalUnit">Unidad (ej: %, libros, sesiones)</label>
+          <input id="goalUnit" type="text" class="input" placeholder="%" value="%" />
         </div>
         <div class="field">
           <label for="goalFecha">Fecha objetivo (opcional)</label>
@@ -797,13 +820,14 @@
           <label for="goalEstado">Estado</label>
           <select id="goalEstado" class="input-select full-width">
             <option value="Activa">Activa</option>
+            <option value="En progreso">En progreso</option>
             <option value="Pausada">Pausada</option>
             <option value="Completada">Completada</option>
           </select>
         </div>
         <div class="field full">
-          <label for="goalNotas">Notas (opcional)</label>
-          <input id="goalNotas" type="text" class="input" placeholder="Detalle opcional..." />
+          <label for="goalNotas">Notas o próximo paso (opcional)</label>
+          <input id="goalNotas" type="text" class="input" placeholder="Qué acción concreta sigue..." />
         </div>
       </div>
 

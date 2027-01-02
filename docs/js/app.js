@@ -1,6 +1,6 @@
-import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-3';
-import { GoogleSheetsClient } from './sheets-api.js?v=20270102-3';
-import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-3';
+import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-4';
+import { GoogleSheetsClient } from './sheets-api.js?v=20270102-4';
+import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-4';
 import {
   RULE_PRESETS,
   DEFAULT_RULE,
@@ -10,8 +10,10 @@ import {
   generateAiSummaryMarkdown,
   detectPotentialDuplicates,
   isRefundTransaction,
-  signedSpendAmount
-} from './planner.js?v=20270102-3';
+  signedSpendAmount,
+  parsePersonalGoalMeta,
+  formatPersonalGoalNotes
+} from './planner.js?v=20270102-4';
 
 const PLANNER_PREFS_KEY = 'dashboard_planner_prefs_v1';
 const RANGE_OPTIONS = new Set(['LAST_3', 'LAST_6', 'ALL_MONTHS']);
@@ -300,8 +302,9 @@ function bindEvents() {
   });
 
   document.getElementById('btnGoBudgets').addEventListener('click', () => {
-    switchPlanSubtab('presupuestos', { skipRender: true });
+    switchPlanSubtab('diagnostico', { skipRender: true });
     switchTab('planificacion');
+    document.getElementById('budgetsCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   document.getElementById('btnGoTransactions').addEventListener('click', () => switchTab('movimientos'));
 
@@ -455,7 +458,9 @@ function bindEvents() {
   document.getElementById('btnApplyPlanBudgets').addEventListener('click', handleApplySimulatedPlan);
   document.getElementById('btnInitMetasSheet').addEventListener('click', handleInitMetasSheet);
   document.getElementById('btnQuickEmergencyGoal').addEventListener('click', handleQuickAddEmergencyGoal);
-  document.getElementById('btnAddGoal').addEventListener('click', () => openGoalModal(null));
+  document.getElementById('btnAddPersonalGoal').addEventListener('click', () => openGoalModal(null, 'personal'));
+  document.getElementById('btnAddGoal').addEventListener('click', () => openGoalModal(null, 'financial'));
+  document.getElementById('goalKind').addEventListener('change', (e) => syncGoalModalKind(e.target.value));
   document.getElementById('goalForm').addEventListener('submit', handleSaveGoal);
   document.getElementById('btnDeleteGoal').addEventListener('click', handleDeleteGoal);
 
@@ -531,7 +536,6 @@ function switchTab(tabId) {
   }
   if (tabId === 'planificacion') {
     renderPlanSection();
-    if (state.activePlanSubtab === 'presupuestos') renderBudgetsTable();
   }
 }
 
@@ -544,7 +548,6 @@ function switchPlanSubtab(subtabId, { skipRender = false } = {}) {
     panel.classList.toggle('active', panel.id === `subtab-${subtabId}`);
   });
   if (!state.authenticated || skipRender) return;
-  if (subtabId === 'presupuestos') renderBudgetsTable();
   if (subtabId === 'historico') renderHistorySubtab();
 }
 
@@ -691,7 +694,6 @@ function renderAll() {
     renderTransactions();
   } else if (state.activeTab === 'planificacion') {
     renderPlanSection();
-    if (state.activePlanSubtab === 'presupuestos') renderBudgetsTable();
   }
 
   if (document.getElementById('settingsModal')?.open) {
@@ -1306,10 +1308,98 @@ function renderPlanSection() {
         .join('');
   }
 
+  renderLeaksSection(diagnosis);
   renderSimulatorSection(diagnosis, simulation);
+  renderBudgetsTable();
   if (state.activeTab === 'planificacion' && state.activePlanSubtab === 'historico') {
     renderHistorySubtab();
   }
+}
+
+function renderLeaksSection(diagnosis) {
+  const container = document.getElementById('planLeaksList');
+  if (!container) return;
+
+  const ranked = [...(diagnosis.categoryStats || [])]
+    .filter((c) => c.avgMonthly > 0)
+    .sort((a, b) => {
+      if (b.excessMonthly !== a.excessMonthly) return b.excessMonthly - a.excessMonthly;
+      if ((b.tipoDefault === 'Lujo') !== (a.tipoDefault === 'Lujo')) return b.tipoDefault === 'Lujo' ? 1 : -1;
+      return b.avgMonthly - a.avgMonthly;
+    });
+
+  if (ranked.length === 0) {
+    container.innerHTML = '<p class="muted small">Sin gastos registrados en el período analizado.</p>';
+    return;
+  }
+
+  const maxSpend = Math.max(...ranked.map((c) => Math.max(c.avgMonthly, c.limite || 0)), 1);
+
+  container.innerHTML = ranked
+    .map((c) => {
+      const hasLimit = c.limite > 0;
+      const pctLimit = hasLimit ? Math.round((c.avgMonthly / c.limite) * 100) : 0;
+      const isOver = hasLimit && c.excessMonthly > 0;
+      const isWarn = !isOver && ((hasLimit && pctLimit >= 85) || c.tipoDefault === 'Lujo');
+      const cardClass = isOver ? 'leak-over' : isWarn ? 'leak-warn' : '';
+      const barPct = hasLimit ? Math.min(100, pctLimit) : Math.min(100, Math.round((c.avgMonthly / maxSpend) * 100));
+      const fillClass = isOver ? 'fill-over' : isWarn ? 'fill-warn' : 'fill-ok';
+
+      const statusBadge = isOver
+        ? `<span class="badge badge-lujo">Fuga +${money(c.excessMonthly)}/mes</span>`
+        : hasLimit
+          ? `<span class="badge badge-basico">${pctLimit}% del límite</span>`
+          : '<span class="badge badge-neutral">Sin límite</span>';
+
+      const tipoBadge =
+        c.tipoDefault === 'Lujo'
+          ? '<span class="badge badge-lujo">Lujo</span>'
+          : '<span class="badge badge-basico">Básico</span>';
+
+      const merchantsHtml =
+        c.topMerchants && c.topMerchants.length > 0
+          ? `<span class="leak-merchants"><strong>Principales:</strong> ${c.topMerchants
+              .map((m) => `${escapeHtml(m.merchant)} (${money(m.avgMonthly)}/m)`)
+              .join(' · ')}</span>`
+          : '<span>Sin comercios frecuentes</span>';
+
+      return `
+        <div class="leak-item ${cardClass}">
+          <div class="leak-top">
+            <div class="leak-title-wrap">
+              <span class="budget-name">
+                <span class="color-dot" style="background:${escapeHtml(c.color)}"></span>
+                ${escapeHtml(c.categoria)}
+              </span>
+              ${tipoBadge}
+              ${statusBadge}
+            </div>
+            <div class="leak-nums">
+              <strong>${money(c.avgMonthly)}/mes</strong>
+              ${hasLimit ? `<span class="muted small">vs límite ${money(c.limite)}</span>` : ''}
+              <span class="muted small">(${c.pctOfTotal}% · ${money(c.annualSpend)}/año)</span>
+            </div>
+          </div>
+          <div class="budget-track">
+            <div class="budget-fill ${fillClass}" style="width:${barPct}%"></div>
+          </div>
+          <div class="leak-bottom">
+            ${merchantsHtml}
+            <button type="button" class="btn btn-ghost btn-sm" data-leak-jump="${escapeHtml(c.categoria)}">Ver gastos →</button>
+          </div>
+        </div>`;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-leak-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.filters.quick = 'ALL';
+      state.filters.categoria = btn.dataset.leakJump;
+      document.getElementById('filterCategory').value = state.filters.categoria;
+      updateQuickChipState();
+      switchTab('movimientos');
+    });
+  });
 }
 
 function renderSimulatorSection(diagnosis, simulation) {
@@ -1374,12 +1464,83 @@ function updatePlanDynamicOutputs(diagnosis, simulation) {
   renderGoalsSection(diagnosis, simulation);
 }
 
+function formatPersonalMeasure(value, unit) {
+  const num = Number(value || 0);
+  const rounded = Number.isInteger(num) ? String(num) : String(Math.round(num * 10) / 10);
+  return unit === '%' ? `${rounded}%` : `${rounded} ${unit}`;
+}
+
 function renderGoalsSection(diagnosis, simulation) {
   document.getElementById('btnInitMetasSheet').classList.toggle('hidden', state.hasMetasSheet);
-  const container = document.getElementById('planGoalsContainer');
+  const personalContainer = document.getElementById('personalGoalsContainer');
+  const financialContainer = document.getElementById('planGoalsContainer');
+
+  const allProj = simulation.goalsProjection || [];
+  const personalGoals = allProj.filter((g) => g.isPersonal);
+  const financialGoals = allProj.filter((g) => !g.isPersonal);
+
+  if (personalContainer) {
+    if (personalGoals.length === 0) {
+      personalContainer.innerHTML =
+        '<p class="muted small" style="grid-column:1 / -1">Aún no tienes metas personales (ej: salud, lectura, proyectos o hábitos). Usa <strong>+ Nueva meta personal</strong> para agregar una.</p>';
+    } else {
+      personalContainer.innerHTML = personalGoals
+        .map((g) => {
+          const fillClass = g.isCompleted || g.progressPct >= 50 ? 'fill-ok' : 'fill-warn';
+          const unit = g.unit || '%';
+          const progressText =
+            g.montoObjetivo > 0
+              ? `${formatPersonalMeasure(g.ahorroActual, unit)} / ${formatPersonalMeasure(g.montoObjetivo, unit)}`
+              : `${g.progressPct}%`;
+          const dateText = g.fechaObjetivo ? `Objetivo: ${escapeHtml(g.fechaObjetivo)}` : 'Sin fecha límite';
+
+          return `
+            <article class="goal-card">
+              <div class="goal-card-top">
+                <div>
+                  <h3>${escapeHtml(g.nombre)}</h3>
+                  <span class="compact-row-sub">${escapeHtml(g.categoria)} · Prioridad ${escapeHtml(g.prioridad)} · ${escapeHtml(g.estado)}</span>
+                </div>
+                <span class="badge ${g.isCompleted ? 'badge-live' : 'badge-ahorro'}">${g.progressPct}%</span>
+              </div>
+              <div class="budget-track">
+                <div class="budget-fill ${fillClass}" style="width:${Math.min(100, g.progressPct)}%"></div>
+              </div>
+              <div class="goal-meta">
+                <span>Avance: <strong>${escapeHtml(progressText)}</strong></span>
+                <span>${dateText}</span>
+              </div>
+              ${g.cleanNotes ? `<p class="goal-notes">${escapeHtml(g.cleanNotes)}</p>` : ''}
+              <div class="goal-actions">
+                ${
+                  g.isCompleted
+                    ? ''
+                    : `<button type="button" class="btn btn-secondary btn-sm" data-progress-personal="${escapeHtml(g.id)}">+ Avance</button>
+                       <button type="button" class="btn btn-outline btn-sm" data-complete-personal="${escapeHtml(g.id)}">✓ Completar</button>`
+                }
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-goal="${escapeHtml(g.id)}">Editar</button>
+              </div>
+            </article>`;
+        })
+        .join('');
+
+      personalContainer.querySelectorAll('[data-edit-goal]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const meta = state.metas.find((m) => m.id === btn.dataset.editGoal);
+          if (meta) openGoalModal(meta);
+        });
+      });
+      personalContainer.querySelectorAll('[data-progress-personal]').forEach((btn) => {
+        btn.addEventListener('click', () => handleQuickProgressPersonalGoal(btn.dataset.progressPersonal));
+      });
+      personalContainer.querySelectorAll('[data-complete-personal]').forEach((btn) => {
+        btn.addEventListener('click', () => handleCompletePersonalGoal(btn.dataset.completePersonal));
+      });
+    }
+  }
 
   if (!state.hasMetasSheet && state.metas.length === 0) {
-    container.innerHTML = `
+    financialContainer.innerHTML = `
       <div class="insight-item sev-info" style="grid-column:1 / -1">
         <strong>Tu Google Sheet aún no tiene la hoja "Metas"</strong>
         <p>Usa <strong>Crear hoja "Metas"</strong> o <strong>+ Nueva meta</strong> para inicializarla automáticamente sin modificar tus hojas existentes.</p>
@@ -1387,12 +1548,12 @@ function renderGoalsSection(diagnosis, simulation) {
     return;
   }
 
-  if (simulation.goalsProjection.length === 0) {
-    container.innerHTML = '<p class="muted small" style="grid-column:1 / -1">Aún no tienes metas registradas.</p>';
+  if (financialGoals.length === 0) {
+    financialContainer.innerHTML = '<p class="muted small" style="grid-column:1 / -1">Aún no tienes metas de ahorro registradas.</p>';
     return;
   }
 
-  container.innerHTML = simulation.goalsProjection
+  financialContainer.innerHTML = financialGoals
     .map((g) => {
       const fillClass = g.isCompleted || g.progressPct >= 50 ? 'fill-ok' : 'fill-warn';
       const etaText = g.isCompleted
@@ -1428,13 +1589,13 @@ function renderGoalsSection(diagnosis, simulation) {
     })
     .join('');
 
-  container.querySelectorAll('[data-edit-goal]').forEach((btn) => {
+  financialContainer.querySelectorAll('[data-edit-goal]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const meta = state.metas.find((m) => m.id === btn.dataset.editGoal);
       if (meta) openGoalModal(meta);
     });
   });
-  container.querySelectorAll('[data-contribute-goal]').forEach((btn) => {
+  financialContainer.querySelectorAll('[data-contribute-goal]').forEach((btn) => {
     btn.addEventListener('click', () => handleQuickContributeGoal(btn.dataset.contributeGoal));
   });
 }
@@ -2019,29 +2180,58 @@ async function handleApplySimulatedPlan() {
   }
 }
 
-function openGoalModal(meta) {
+const FINANCIAL_GOAL_CATS = ['Emergencia', 'Ahorro / Inversión', 'Viaje', 'Compra grande', 'Deuda'];
+const PERSONAL_GOAL_CATS = ['Personal', 'Salud / Fitness', 'Estudio / Carrera', 'Hábito', 'Proyecto', 'Organización'];
+
+function syncGoalModalKind(kind, selectedCat = '') {
+  const isPersonal = kind === 'personal';
+  const catSel = document.getElementById('goalCategoria');
+  const cats = isPersonal ? PERSONAL_GOAL_CATS : FINANCIAL_GOAL_CATS;
+  catSel.innerHTML = cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  if (selectedCat && cats.includes(selectedCat)) {
+    catSel.value = selectedCat;
+  }
+
+  document.getElementById('goalObjetivoLabel').textContent = isPersonal ? 'Objetivo (ej: 100 si es %)' : 'Monto objetivo (USD)';
+  document.getElementById('goalActualLabel').textContent = isPersonal ? 'Avance actual' : 'Ahorro actual (USD)';
+  document.getElementById('goalAporteField').classList.toggle('hidden', isPersonal);
+  document.getElementById('goalUnitField').classList.toggle('hidden', !isPersonal);
+  document.getElementById('goalAporte').required = !isPersonal;
+}
+
+function openGoalModal(meta, defaultKind = 'financial') {
   const modal = document.getElementById('goalModal');
   const deleteBtn = document.getElementById('btnDeleteGoal');
   if (meta) {
-    document.getElementById('goalModalTitle').textContent = 'Editar meta';
+    const pInfo = parsePersonalGoalMeta(meta);
+    const kind = pInfo.isPersonal ? 'personal' : 'financial';
+    document.getElementById('goalModalTitle').textContent = pInfo.isPersonal ? 'Editar meta personal' : 'Editar meta de ahorro';
+    document.getElementById('goalKind').value = kind;
+    syncGoalModalKind(kind, meta.categoria);
     document.getElementById('goalId').value = meta.id;
     document.getElementById('goalRowIndex').value = meta.rowIndex || '';
     document.getElementById('goalNombre').value = meta.nombre;
-    document.getElementById('goalCategoria').value = meta.categoria;
     document.getElementById('goalPrioridad').value = meta.prioridad;
     document.getElementById('goalObjetivo').value = meta.montoObjetivo;
     document.getElementById('goalActual').value = meta.ahorroActual;
     document.getElementById('goalAporte').value = meta.aporteMensual;
+    document.getElementById('goalUnit').value = pInfo.unit || '%';
     document.getElementById('goalFecha').value = meta.fechaObjetivo;
     document.getElementById('goalEstado').value = meta.estado;
-    document.getElementById('goalNotas').value = meta.notas;
+    document.getElementById('goalNotas').value = pInfo.cleanNotes;
     deleteBtn.classList.remove('hidden');
   } else {
     document.getElementById('goalForm').reset();
-    document.getElementById('goalModalTitle').textContent = 'Nueva meta';
+    const isPersonal = defaultKind === 'personal';
+    document.getElementById('goalModalTitle').textContent = isPersonal ? 'Nueva meta personal' : 'Nueva meta de ahorro';
+    document.getElementById('goalKind').value = defaultKind;
+    syncGoalModalKind(defaultKind);
     document.getElementById('goalId').value = '';
     document.getElementById('goalRowIndex').value = '';
+    document.getElementById('goalObjetivo').value = isPersonal ? '100' : '';
     document.getElementById('goalActual').value = '0';
+    document.getElementById('goalAporte').value = isPersonal ? '0' : '';
+    document.getElementById('goalUnit').value = '%';
     document.getElementById('goalPrioridad').value = 'Media';
     document.getElementById('goalEstado').value = 'Activa';
     deleteBtn.classList.add('hidden');
@@ -2054,7 +2244,7 @@ function handleQuickAddEmergencyGoal() {
   const target = Math.round(diagnosis.emergencyFund.months3);
   const current = target > 0 ? Math.min(target, Math.round(diagnosis.emergencyFund.currentCoverBase)) : 0;
   const suggestedAporte = diagnosis.targetAmounts.ahorro > 0 ? Math.round(diagnosis.targetAmounts.ahorro * 0.5) : 0;
-  openGoalModal(null);
+  openGoalModal(null, 'financial');
   document.getElementById('goalNombre').value = 'Fondo de Emergencia (3 meses)';
   document.getElementById('goalCategoria').value = 'Emergencia';
   document.getElementById('goalPrioridad').value = 'Alta';
@@ -2066,16 +2256,19 @@ function handleQuickAddEmergencyGoal() {
 async function handleSaveGoal(e) {
   e.preventDefault();
   const existingRow = parseInt(document.getElementById('goalRowIndex').value, 10);
+  const isPersonal = document.getElementById('goalKind').value === 'personal';
   const id = document.getElementById('goalId').value || `META-${Date.now()}`;
   const nombre = document.getElementById('goalNombre').value.trim();
   const categoria = document.getElementById('goalCategoria').value;
-  const montoObjetivo = Math.max(0, parseFloat(document.getElementById('goalObjetivo').value) || 0);
+  const montoObjetivo = Math.max(0, parseFloat(document.getElementById('goalObjetivo').value) || (isPersonal ? 100 : 0));
   const ahorroActual = Math.max(0, parseFloat(document.getElementById('goalActual').value) || 0);
-  const aporteMensual = Math.max(0, parseFloat(document.getElementById('goalAporte').value) || 0);
+  const aporteMensual = isPersonal ? 0 : Math.max(0, parseFloat(document.getElementById('goalAporte').value) || 0);
   const fechaObjetivo = document.getElementById('goalFecha').value || '';
   const prioridad = document.getElementById('goalPrioridad').value;
   const estado = ahorroActual >= montoObjetivo && montoObjetivo > 0 ? 'Completada' : document.getElementById('goalEstado').value;
-  const notas = document.getElementById('goalNotas').value.trim();
+  const rawNotas = document.getElementById('goalNotas').value.trim();
+  const unit = document.getElementById('goalUnit').value.trim() || '%';
+  const notas = isPersonal ? formatPersonalGoalNotes(rawNotas, unit) : rawNotas;
 
   const rowValues = [id, nombre, categoria, montoObjetivo, ahorroActual, aporteMensual, fechaObjetivo, prioridad, estado, notas];
 
@@ -2092,6 +2285,61 @@ async function handleSaveGoal(e) {
     showToast(`Meta "${nombre}" guardada.`);
   } catch (err) {
     showToast(`Error al guardar meta: ${sheets.sanitizeMessage(err?.message)}`, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function handleQuickProgressPersonalGoal(goalId) {
+  const meta = state.metas.find((m) => m.id === goalId);
+  if (!meta?.rowIndex) return;
+  const pInfo = parsePersonalGoalMeta(meta);
+  const unit = pInfo.unit || '%';
+  const defaultStep = unit === '%' ? '10' : '1';
+  const raw = window.prompt(
+    `¿Cuánto sumar al avance de "${meta.nombre}" (${unit})?\nActual: ${formatPersonalMeasure(meta.ahorroActual, unit)} de ${formatPersonalMeasure(meta.montoObjetivo, unit)}`,
+    defaultStep
+  );
+  if (raw === null) return;
+  const add = parseFloat(raw);
+  if (!Number.isFinite(add) || add <= 0) {
+    showToast('Ingresa un avance positivo válido.', true);
+    return;
+  }
+
+  const nextActual = Math.min(meta.montoObjetivo || Infinity, Math.round((meta.ahorroActual + add) * 100) / 100);
+  const nextEstado = meta.montoObjetivo > 0 && nextActual >= meta.montoObjetivo ? 'Completada' : 'En progreso';
+
+  setBusy(true);
+  try {
+    await sheets.batchUpdateValues([
+      { range: `${SHEETS.METAS}!E${meta.rowIndex}`, values: [[nextActual]] },
+      { range: `${SHEETS.METAS}!I${meta.rowIndex}`, values: [[nextEstado]] }
+    ]);
+    await syncFromGoogleSheets();
+    showToast(`Avance actualizado en "${meta.nombre}".`);
+  } catch (err) {
+    showToast(`Error al actualizar avance: ${sheets.sanitizeMessage(err?.message)}`, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function handleCompletePersonalGoal(goalId) {
+  const meta = state.metas.find((m) => m.id === goalId);
+  if (!meta?.rowIndex) return;
+  const nextActual = meta.montoObjetivo > 0 ? meta.montoObjetivo : Math.max(meta.ahorroActual, 100);
+
+  setBusy(true);
+  try {
+    await sheets.batchUpdateValues([
+      { range: `${SHEETS.METAS}!E${meta.rowIndex}`, values: [[nextActual]] },
+      { range: `${SHEETS.METAS}!I${meta.rowIndex}`, values: [['Completada']] }
+    ]);
+    await syncFromGoogleSheets();
+    showToast(`¡Meta "${meta.nombre}" completada!`);
+  } catch (err) {
+    showToast(`Error al completar meta: ${sheets.sanitizeMessage(err?.message)}`, true);
   } finally {
     setBusy(false);
   }
