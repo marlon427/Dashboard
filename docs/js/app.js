@@ -1,6 +1,6 @@
-import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js';
-import { GoogleSheetsClient } from './sheets-api.js';
-import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js';
+import { loadConfig, saveConfig, SHEETS, suggestRulePattern } from './config.js?v=20270102-3';
+import { GoogleSheetsClient } from './sheets-api.js?v=20270102-3';
+import { renderHomeCharts, renderComparisonCharts, buildMonthlyDataset, shortMonthLabel, resizeActiveCharts } from './charts.js?v=20270102-3';
 import {
   RULE_PRESETS,
   DEFAULT_RULE,
@@ -11,7 +11,7 @@ import {
   detectPotentialDuplicates,
   isRefundTransaction,
   signedSpendAmount
-} from './planner.js';
+} from './planner.js?v=20270102-3';
 
 const PLANNER_PREFS_KEY = 'dashboard_planner_prefs_v1';
 const RANGE_OPTIONS = new Set(['LAST_3', 'LAST_6', 'ALL_MONTHS']);
@@ -756,8 +756,6 @@ function renderHomeSection() {
   const monthExpenses = getMonthExpenses();
   const periodExpenses = getPeriodExpenses();
   const balance = getPeriodBalanceSummary();
-  const latestBal = getCurrentBalance();
-  const savingsRefBal = latestBal.ahorroAcumulado > 0 ? latestBal : getLatestRecordedSavingsBalance();
 
   const spendOnlyPeriod = periodExpenses.filter((g) => g.tipo !== 'Ahorro');
   const spendOnlyMonth = monthExpenses.filter((g) => g.tipo !== 'Ahorro');
@@ -793,42 +791,28 @@ function renderHomeSection() {
   remEl.className = `kpi-value ${remaining < 0 ? 'danger' : 'ok'}`;
   const daysLeft = monthCount === 1 ? computeRemainingDaysInMonth(selectedMonths[0]) : 0;
   const dailySafe = remaining > 0 && daysLeft > 0 ? `~${money(remaining / daysLeft)}/día` : '';
-  const reserveInfo =
-    latestBal.liquidez > 0
-      ? `Liquidez: ${money(latestBal.liquidez)}`
-      : savingsRefBal?.ahorroAcumulado > 0
-        ? `Ahorro acum.: ${money(savingsRefBal.ahorroAcumulado)}`
-        : `Presupuesto: ${money(effectiveBudget)}`;
   document.getElementById('kpiRemainingSub').textContent =
     remaining < 0
       ? `Excedido por ${money(Math.abs(remaining))}`
-      : dailySafe
-        ? `${reserveInfo} · ${dailySafe}`
-        : reserveInfo;
+      : dailySafe || `Presupuesto: ${money(effectiveBudget)}`;
 
   const savLabelEl = document.getElementById('kpiSavingsLabel');
   const savEl = document.getElementById('kpiSavings');
   const savSubEl = document.getElementById('kpiSavingsSub');
   if (isCurrentMonthSelected) {
     const goalTarget = balance.metaAhorro > 0 ? balance.metaAhorro : Math.max(0, plannedByBudget);
+    savLabelEl.textContent = balance.metaAhorro > 0 ? 'Meta de ahorro' : 'Ahorro planeado';
     if (totalIngresos <= 0) {
-      savLabelEl.textContent = balance.metaAhorro > 0 ? 'Meta de ahorro' : 'Ahorro del mes';
       savEl.textContent = balance.metaAhorro > 0 ? money(balance.metaAhorro) : 'Sin ingresos';
       savEl.className = 'kpi-value ok';
       savSubEl.textContent = 'Configura ingresos en Balance';
-    } else if (estimatedSavings < goalTarget) {
-      savLabelEl.textContent = 'Ahorro en riesgo';
-      savEl.textContent = money(estimatedSavings);
-      savEl.className = 'kpi-value danger';
-      savSubEl.textContent = `Meta: ${money(goalTarget)} · Faltan ${money(goalTarget - estimatedSavings)}`;
     } else {
-      savLabelEl.textContent = balance.metaAhorro > 0 ? 'Meta de ahorro' : 'Ahorro planeado';
       savEl.textContent = money(goalTarget);
-      savEl.className = `kpi-value ${fullPeriodBudget > 0 && plannedByBudget < goalTarget ? 'danger' : 'ok'}`;
+      savEl.className = `kpi-value ${estimatedSavings < goalTarget ? 'danger' : 'ok'}`;
       savSubEl.textContent =
-        fullPeriodBudget > 0
-          ? `S/presupuesto: ${money(plannedByBudget)} · Sin gastar: ${money(estimatedSavings)}`
-          : `Sin gastar aún: ${money(estimatedSavings)} · Meta ${Math.round((goalTarget / totalIngresos) * 100)}%`;
+        estimatedSavings < goalTarget
+          ? `Estimado: ${money(estimatedSavings)} (faltan ${money(goalTarget - estimatedSavings)})`
+          : `Estimado: ${money(estimatedSavings)}`;
     }
   } else {
     savLabelEl.textContent = 'Ahorro del período';
@@ -1375,12 +1359,6 @@ function renderSimulatorSection(diagnosis, simulation) {
 }
 
 function updatePlanDynamicOutputs(diagnosis, simulation) {
-  const projSaveEl = document.getElementById('planKpiProjSave');
-  projSaveEl.textContent = `${money(simulation.projectedMonthlySavings)}/mes`;
-  projSaveEl.className = `kpi-value ${simulation.projectedMonthlySavings >= diagnosis.targetAmounts.ahorro ? 'ok' : 'danger'}`;
-  document.getElementById('planKpiProjSaveSub').textContent =
-    `+${money(simulation.totalMonthlyCut)}/mes · ${simulation.projectedSavingsRatePct}% (${money(simulation.projectedAnnualSavings)}/año)`;
-
   const gapText =
     diagnosis.avgIncome > 0
       ? simulation.gapToSavingsTarget <= 0
@@ -1389,8 +1367,8 @@ function updatePlanDynamicOutputs(diagnosis, simulation) {
       : 'Registra ingresos en Balance';
 
   document.getElementById('planSimulatorSummary').innerHTML = `
+    <span>Ahorro proyectado: ${money(simulation.projectedMonthlySavings)}/mes (${simulation.projectedSavingsRatePct}%)</span>
     <span>Recorte: +${money(simulation.totalMonthlyCut)}/mes (+${money(simulation.totalAnnualCut)}/año)</span>
-    <span>Gasto proyectado: ${money(simulation.projectedSpent)}/mes</span>
     <span>${gapText}</span>
   `;
   renderGoalsSection(diagnosis, simulation);

@@ -341,14 +341,6 @@ body {
   margin-bottom: 1.15rem;
 }
 
-.kpi-grid-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.kpi-grid-5 .kpi-value {
-  font-size: 1.42rem;
-}
-
 .kpi-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -681,13 +673,8 @@ body {
   max-width: 360px;
 }
 
-@media (max-width: 1120px) {
-  .kpi-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
 @media (max-width: 960px) {
-  .kpi-grid,
-  .kpi-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-grid { grid-template-columns: 1fr; }
 }
 

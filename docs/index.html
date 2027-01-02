@@ -7,10 +7,10 @@
   <link rel="preconnect" href="https://accounts.google.com" crossorigin />
   <link rel="preconnect" href="https://sheets.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=20270102-3" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=20270102-3"></script>
 </head>
 <body>
   <section id="authGate" class="auth-gate">
@@ -105,12 +105,12 @@
           <article class="kpi-card">
             <span id="kpiRemainingLabel" class="kpi-label">Presupuesto disponible</span>
             <strong id="kpiRemaining" class="kpi-value">$0.00</strong>
-            <span id="kpiRemainingSub" class="kpi-sub">Liquidez: $0.00</span>
+            <span id="kpiRemainingSub" class="kpi-sub"></span>
           </article>
           <article class="kpi-card">
             <span id="kpiSavingsLabel" class="kpi-label">Meta de ahorro</span>
             <strong id="kpiSavings" class="kpi-value">$0.00</strong>
-            <span id="kpiSavingsSub" class="kpi-sub">Meta: $0.00</span>
+            <span id="kpiSavingsSub" class="kpi-sub">Estimado: $0.00</span>
           </article>
           <article class="kpi-card">
             <span class="kpi-label">Presupuesto utilizado</span>
@@ -277,21 +277,16 @@
             </div>
           </article>
 
-          <div class="kpi-grid kpi-grid-5">
+          <div class="kpi-grid">
             <article id="planKpiAccumulatedCard" class="kpi-card kpi-card-interactive" role="button" tabindex="0" title="Clic para actualizar en Balance">
               <span class="kpi-label">Ahorro acumulado</span>
               <strong id="planKpiAccumulated" class="kpi-value ok">$0.00</strong>
-              <span id="planKpiAccumulatedSub" class="kpi-sub">Registrar en Balance</span>
+              <span id="planKpiAccumulatedSub" class="kpi-sub">Clic para actualizar en Balance</span>
             </article>
             <article class="kpi-card">
-              <span class="kpi-label">Tasa de ahorro actual</span>
+              <span class="kpi-label">Ahorro mensual</span>
               <strong id="planKpiCurrentSave" class="kpi-value">0%</strong>
               <span id="planKpiCurrentSaveSub" class="kpi-sub"></span>
-            </article>
-            <article class="kpi-card">
-              <span class="kpi-label">Ahorro proyectado (plan)</span>
-              <strong id="planKpiProjSave" class="kpi-value ok">$0.00/mes</strong>
-              <span id="planKpiProjSaveSub" class="kpi-sub"></span>
             </article>
             <article class="kpi-card">
               <span class="kpi-label">Lujo vs objetivo</span>
@@ -299,7 +294,7 @@
               <span id="planKpiLujoSub" class="kpi-sub"></span>
             </article>
             <article class="kpi-card">
-              <span class="kpi-label">Fondo emergencia (3M / 6M)</span>
+              <span class="kpi-label">Fondo emergencia (3M)</span>
               <strong id="planKpiEmergency" class="kpi-value">$0.00</strong>
               <span id="planKpiEmergencySub" class="kpi-sub"></span>
             </article>
